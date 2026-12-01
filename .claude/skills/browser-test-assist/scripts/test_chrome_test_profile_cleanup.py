@@ -15,7 +15,7 @@ _spec = importlib.util.spec_from_file_location(
 cl = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cl)
 
-PROFILE = "/Users/u/.cache/chrome-devtools-mcp/test-profile"
+PROFILE = "/tmp/fixture-home/.cache/chrome-devtools-mcp/test-profile"
 
 
 def table(*rows):
@@ -32,7 +32,7 @@ TREE = table(
     # session A: the one ending
     (200, 100, "-zsh"),
     (210, 200, "claude"),
-    (220, 210, "/bin/sh -c ~/.claude/skills/browser-test-assist/scripts/chrome-test-profile-cleanup.py"),
+    (220, 210, "/bin/sh -c <skill-dir>/scripts/chrome-test-profile-cleanup.py"),
     (221, 220, "python3 chrome-test-profile-cleanup.py"),
     (230, 210, f"npm exec chrome-devtools-mcp@1.10.1 --userDataDir={PROFILE}"),
     (231, 230, f"node chrome-devtools-mcp --userDataDir={PROFILE}"),
