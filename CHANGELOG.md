@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0-alpha] - 2026-12-01
+
 ### Added
 - **openv playbook** (`.claude/skills/openv/PLAYBOOK.md`): first-time setup, adding a profile, running a command with secrets, and what to do when the guard blocks one, with a diagram of how the guard decides. SKILL.md links to it and stays the reference. ([#54](https://github.com/uchilaka/orchx-maker-toolkit/pull/54))
 - **`/browse` full-screen diagrams:** every mermaid diagram gets an expand button (on hover, keyboard focus, and always on touch) that opens it in a full-screen view, fitted to the screen, with zoom by wheel, pinch or buttons, drag to pan, and reset. From there, Copy source puts the diagram's text on the clipboard and Download SVG saves it as `<page>-diagram-<n>.svg`. Saving the file keeps it open on the updated diagram. Pan and zoom come from `@panzoom/panzoom`, pinned and fetched only on the first expand. The skill gains a Playwright e2e suite (`mise run test:browse-e2e`), run in CI only when browse changes. ([#51](https://github.com/uchilaka/orchx-maker-toolkit/pull/51), [LAR-478](https://linear.app/larcity-and-affiliates/issue/LAR-478))
