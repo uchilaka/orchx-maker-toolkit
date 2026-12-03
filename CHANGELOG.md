@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`/hand-off` to herdr:** herdr can be the destination. The skill finds the target agent pane with `herdr agent list`, takes the harness notes from that agent's kind (Claude Code, OpenCode or Gemini), and after one confirmation sends the prompt with `herdr agent prompt`, reporting a blocked or stalled agent instead of sending twice. Without herdr, or on a no, the prompt is still there to paste.
+
 ## [0.11.0-alpha] - 2026-12-01
 
 ### Added

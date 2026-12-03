@@ -1,6 +1,6 @@
 ---
 name: hand-off
-description: Write a copy-pasteable prompt for continuing this session's work in another AI coding harness (Claude Code, OpenCode, Gemini CLI) or a fresh session of the same one, covering live git/PR/plan state and what the target harness lacks. Use when the user says "/hand-off", "hand off to claude", "hand off to opencode", "write a hand-off prompt", "switching harnesses", or "hitting usage limits". Not for summarizing a session for a person, or for PR descriptions.
+description: Write a copy-pasteable prompt for continuing this session's work in another AI coding harness (Claude Code, OpenCode, Gemini CLI) or a fresh session of the same one, covering live git/PR/plan state and what the target harness lacks, and can deliver it straight into an agent pane running under herdr. Use when the user says "/hand-off", "hand off to claude", "hand off to opencode", "hand off to herdr", "send it to the herdr pane", "write a hand-off prompt", "switching harnesses", or "hitting usage limits". Not for summarizing a session for a person, or for PR descriptions.
 ---
 
 # /hand-off — directional session transfer
@@ -13,6 +13,7 @@ which harness is handing off (`from`) and which one is picking up (`to`).
 
 - `git` (for repo, branch, worktree, and commit state).
 - `gh` (optional, for open PR status).
+- `herdr` (optional, only for the herdr destination; written against 0.9.5).
 - Reads, but doesn't require, `CLAUDECODE` and `OPENCODE_SESSION_ID` to help tell which
   harness is running.
 
@@ -35,7 +36,17 @@ harness to use a tool that isn't there.
   - both or neither set, and your identity is unclear -> ask.
 - **Identify `to`** from the user's request ("headed back to claude code", "moving to
   opencode", "fresh session", etc.). If unclear, ask one short question with the likely
-  targets (`claude-code`, `opencode`, `gemini`, or `same-harness`).
+  targets (`claude-code`, `opencode`, `gemini`, `herdr`, or `same-harness`).
+- **`to` is `herdr`:** herdr is a terminal workspace manager that runs agents in panes,
+  not a harness. It changes how the prompt is delivered (step 5), not what it says: the
+  target agent's kind decides `to`.
+  - Run `herdr agent list`. Use the agent the user named. With exactly one agent, name
+    it and confirm. With several, ask which. With none, stop and ask the user to start
+    one (`herdr agent start <name> --kind <kind> --pane <pane>`). Never start one
+    yourself.
+  - Map its kind, as `herdr agent get <target>` reports it: `claude` -> `claude-code`,
+    `opencode` -> `opencode`, `gemini` -> `gemini`. Any other kind gets no directional
+    notes from step 3, only the state sections.
 
 ### 2. Gather live state from disk (never guess)
 
@@ -131,3 +142,28 @@ Next:
 Keep the prompt dense and factual: paths, commit SHAs, PR numbers, and test counts over
 prose. If there is a blocking caveat (such as uncommitted work on `main`), add one
 short line below the block; otherwise end with the block.
+
+For a herdr destination, write `Hand-off from <from> to <to> via herdr (<agent>)` on
+the first line, and go on to step 5 after the block.
+
+### 5. Deliver to a herdr agent (herdr destination only)
+
+Sending is the one step that acts: the agent will start working on what it receives.
+Show the block first, then ask once: "Send this to `<agent>`?" Only on a yes:
+
+1. Write the block's contents, without the fence, to a file in your scratch directory
+   with your file-writing tool, never through a heredoc: the prompt holds backticks and
+   `$`.
+2. Send it, quoting the substitution so the shell passes the text through unexpanded:
+
+   ```bash
+   herdr agent prompt <agent> "$(cat <file>)" --wait --until working --timeout 15000
+   ```
+
+3. Report the outcome in one line. `agent_blocked` means the agent is waiting on its
+   own prompt and nothing was sent; `agent_prompt_stalled` or `timeout` means the
+   text may have arrived without starting a turn, so check with
+   `herdr agent read <agent>` before sending again. Never send twice without looking.
+
+On a no, or if `herdr` isn't installed, stop after step 4: the block is still there to
+paste by hand.
