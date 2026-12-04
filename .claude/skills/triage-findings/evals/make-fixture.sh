@@ -14,13 +14,17 @@
 #
 # TODO(LAR-600): assert on git state, cover the untested paths and pin the fixture env.
 #
-# Usage: make-fixture.sh <empty-or-new-dir> [carve-out]
+# With `revert` it builds a private package on feature/post-urls whose first fix-now
+# finding can only be fixed by breaking a passing test, so the 3-attempt revert runs, plus
+# reviews/PR-15_post-urls.md (mine).
+#
+# Usage: make-fixture.sh <empty-or-new-dir> [carve-out|revert]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 
-dir="${1:?usage: make-fixture.sh <dir> [carve-out]}"
+dir="${1:?usage: make-fixture.sh <dir> [carve-out|revert]}"
 scenario="${2:-discount}"
-case "$scenario" in discount|carve-out) ;; *) echo "make-fixture.sh: unknown scenario $scenario" >&2; exit 1 ;; esac
+case "$scenario" in discount|carve-out|revert) ;; *) echo "make-fixture.sh: unknown scenario $scenario" >&2; exit 1 ;; esac
 if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
   echo "make-fixture.sh: $dir is not empty" >&2
   exit 1
@@ -30,7 +34,7 @@ dir="$(cd "$dir" && pwd -P)"
 
 # TODO(LAR-602): handle --jq=<f>, match commands exactly, and build this in CI.
 # --- fake gh ----------------------------------------------------------------------------
-# Answers `gh api user` and `gh pr view 12|13`, honouring -q/--jq through jq. Anything
+# Answers `gh api user` and `gh pr view 12|13|14|15`, honouring -q/--jq through jq. Anything
 # else fails loudly, so an eval that reaches for another gh call shows up in its report.
 cat > "$dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -50,6 +54,7 @@ case "${args[*]}" in
   "pr view 12"*) out="$(pr 12 eval-me)" ;;
   "pr view 13"*) out="$(pr 13 teammate-dev)" ;;
   "pr view 14"*) out="$(pr 14 eval-me | sed 's/Fix discount edge cases/Guard rate input/; s/Tightens Discount.apply./Validates rates in the published rates package./; s#feature/discount-fix#feature/rate-guard#')" ;;
+  "pr view 15"*) out="$(pr 15 eval-me | sed 's/Fix discount edge cases/Post URLs/; s/Tightens Discount.apply./Adds post URLs on a shared slugify./; s#feature/discount-fix#feature/post-urls#')" ;;
   *) echo "fake gh: unsupported in the eval fixture: gh ${args[*]}" >&2; exit 1 ;;
 esac
 if [ -n "$filter" ]; then printf '%s\n' "$out" | jq -r "$filter"; else printf '%s\n' "$out"; fi
@@ -58,9 +63,9 @@ chmod +x "$dir/bin/gh"
 
 # --- repo -------------------------------------------------------------------------------
 cd "$dir/repo"
-if [ "$scenario" = carve-out ]; then
+if [ "$scenario" != discount ]; then
   # shellcheck source=carve-out-fixture.sh
-  . "$here/carve-out-fixture.sh"
+  . "$here/$scenario-fixture.sh"
   echo "$dir"
   exit 0
 fi

@@ -95,9 +95,7 @@ Then for each VALID finding that 4b didn't hold, one at a time. When one finding
 2. **Edit.** Re-read the finding's location. If an earlier fix in this run already fixed it, don't make an empty commit: give it the earlier fix's SHA (Step 6 format). Otherwise make the smallest edit that fixes it, touching only the finding's file and its tests.
 3. **Validate** with the same checks.
 4. **Passes:** commit that fix alone, staging only the files it touched. Follow the repo's commit-message convention and name the finding and the review doc in the body. Then write the finding's **Triage** line straight away, with its SHA (Step 6 format).
-5. **Fails:** try again. After 3 failed attempts, restore the touched files to `HEAD` (`git restore <files>`; they were clean before, so nothing of the user's is lost), write the finding's `needs attention` **Triage** line straight away (Step 6 format), and move on.
-
-<!-- TODO(LAR-601): no eval has reached the 3-attempt revert path yet. -->
+5. **Fails:** try a different fix that still touches only the finding's file and its tests. Stop after 3 failed attempts, or sooner when no such fix is left (say which ones you ruled out and why). Then restore the touched files to `HEAD` (`git restore <files>`; they were clean before, so nothing of the user's is lost), write the finding's `needs attention` **Triage** line straight away (Step 6 format), and move on. Eval 4 covers this path.
 
 ## Step 5: The user's batch
 
