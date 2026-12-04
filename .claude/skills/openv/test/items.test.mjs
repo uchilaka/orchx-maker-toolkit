@@ -172,6 +172,7 @@ test('items --fields refuses a vault outside the allowlist, and a malformed ref,
   assert.deepStrictEqual(s.passCalls(), []);
 });
 
+// TODO(LAR-582): a vault failing after another has printed, and an empty vault.
 test('items shows nothing from pass-cli or jq when either fails', (t) => {
   const s = sandbox(t);
   for (const mode of ['fail', 'garbage', 'shape']) for (const args of [[], ['--vault', 'Work'], ['--fields', 'Work/Stripe']]) {

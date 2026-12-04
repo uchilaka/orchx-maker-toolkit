@@ -390,6 +390,7 @@ cmd_export() {
 # {<Type>: value}}, extra fields the same way, and the note on every item. A
 # kind with no fields (a Note) may be a bare string. Names are set by whoever
 # shares the vault, so control characters become "?" (see ITEM_LIST_JQ).
+# TODO(LAR-582): test sparse items (null content/extra_fields) and missing jq.
 ITEM_FIELDS_JQ='
   def stored_as: if type == "object" then (keys[0] // "unknown") else "unknown" end;
   def clean: gsub("[[:cntrl:]]"; "?");
@@ -403,6 +404,8 @@ ITEM_FIELDS_JQ='
           | select((.value // "") | length > 0)
           | [.key, "login"]
         elif type == "object" then
+          # TODO(LAR-581): CreditCard, Identity, Wifi and SSH key built-in fields
+          # aren't listed; only Custom-style sections are walked.
           (.sections // [])[] | (.section_fields // [])[] | [.name, (.content | stored_as)]
         else empty end ),
     ( ($c.extra_fields // [])[] | [.name, (.content | stored_as)] )
