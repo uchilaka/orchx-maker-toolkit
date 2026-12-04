@@ -132,7 +132,7 @@ If no PR exists yet (branch-only review), use: `LAR-522_branch-review_<slug>.md`
 
 ### Step 6: Triage
 
-Run `/triage-findings` on the saved doc, and pass it the PR context from Step 2 (number, author, title, body). For a branch-only review, pass the branch name instead; the doc's `PR` row already says `branch-only`. It decides own-WIP or teammate mode from authorship, not from the Step 1 perspective answer. On the user's own work it applies and commits the verified fix-now findings without asking, then puts everything else to the user in one batch. On anyone else's PR it asks first. It never posts to the PR, so this skill still never posts.
+Run `/triage-findings` on the saved doc, and pass it the PR context from Step 2 (number, author, title, body). For a branch-only review, pass no PR number; the doc's `PR` row already says `branch-only`. It decides own-WIP or teammate mode from authorship, not from the Step 1 perspective answer. It commits locally and never pushes, posts or runs `/pr-ship-check`, so this skill still never posts. When it hands back with every fix-now finding fixed, tell the user to push and then run `/pr-ship-check <number>`.
 
 ### Step 7: Offer to browse
 

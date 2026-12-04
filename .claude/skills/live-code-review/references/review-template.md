@@ -49,7 +49,7 @@ This doc is the durable local record. Only fix-now and deferred findings are pos
 | Jira         | <ticket or "—"> |
 | Date         | <YYYY-MM-DD> |
 | Reviewers    | security-reviewer, code-simplifier, correctness-reviewer, test-coverage-reviewer |
-| PR comments  | <"Pending" (until Step 7) / "Not posted (branch-only review)" / "Not posted (user declined)" / "Posted: N line comments + summary"> |
+| PR comments  | <"Pending" (until Step 7) / "Not posted (branch-only review)" / "Not posted (user declined)" / "Not posted (fixes not pushed)" / "Posted: N line comments + summary"> |
 
 ## Summary
 
@@ -88,7 +88,7 @@ _(omit this section entirely if nothing was dismissed)_
 
 ## Notes on the Triage line
 
-Every finding that survives to the saved doc should carry a **Triage** line showing the final decision (Fix now / Deferred / Dismissed) and a short rationale — this is the collaborative outcome between the user and the `review-triage` agent's recommendation, not the raw agent recommendation. If the user overrode the triage agent's suggestion, the rationale should reflect the user's actual reasoning, not the agent's original one.
+`/triage-findings` writes the **Triage** lines and owns their exact format, including `needs attention`, already-fixed and invalid outcomes: see its Step 6. Each one is the final decision, agreed between the user and the `review-triage` agent, not the agent's raw recommendation.
 
 ## Notes on the PR comments field
 

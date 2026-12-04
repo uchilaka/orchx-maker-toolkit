@@ -68,7 +68,9 @@ Write the review doc now, before triage, because `/triage-findings` works on the
 
 ### Step 5: Triage
 
-Run `/triage-findings` on the doc from Step 4, and pass it the PR/MR context from Step 0 (number, author, title, body) along with anything the user said about timeline pressure. It owns the whole triage: the `review-triage` agent's recommendations, the choice between own-WIP and teammate mode, applying and committing the fix-now findings, the user's batch decision, Linear tickets for deferred findings, and the **Triage** lines written back to the doc. When it hands back, the doc holds the final decision for every finding. It doesn't run `/pr-ship-check` when called from here; Step 9 does, after posting.
+Run `/triage-findings` on the doc from Step 4, and pass it the PR/MR context from Step 0 (number, author, title, body) along with anything the user said about timeline pressure. It owns the whole triage: the `review-triage` agent's recommendations, the choice between own-WIP and teammate mode, applying and committing the fix-now findings, the user's batch decision, Linear tickets for deferred findings, and the **Triage** lines written back to the doc. When it hands back, the doc holds the final decision for every finding. Its fix commits are local: it never pushes, and never runs `/pr-ship-check`.
+
+Before posting, every `Fixed in <sha>` must be on the remote, or the posted comments cite commits GitHub can't show. Run `git fetch` and check each with `git merge-base --is-ancestor <sha> origin/<head-branch>`. If any isn't there, ask the user once whether to push now. On yes, run `git push` (never `--force`); on no, post nothing and set the `PR comments` row to `Not posted (fixes not pushed)`.
 
 ### Step 6: Post to the PR/MR — by default on my own WIP, otherwise only when asked
 
@@ -76,7 +78,7 @@ Skip this step entirely if there's no PR/MR (branch-only review) — there's not
 
 1. **Build the comment set**: take only the **fix-now** and **deferred** findings (never dismissed items or praise — those stay local-only, keeping the PR thread focused on things that actually need attention).
 2. **Split by whether the finding's location is inside the diff**: a line-anchored review comment can only attach to a line that's actually part of the diff. For each finding, check whether its `file:line` falls within the diff hunks you already fetched.
-   - **In the diff** → becomes a line comment: `path`, `line`, and a body combining the stoplight emoji, the finding, and the triage outcome from the doc's **Triage** line (`Fix now — fixed in <sha>` or `Deferred — see <ISSUE-ID>`).
+   - **In the diff** → becomes a line comment: `path`, `line`, and a body combining the stoplight emoji, the finding, and the triage outcome from the doc's **Triage** line (`Fix now — Fixed in <sha>` or `Deferred — see <ISSUE-ID>`).
    - **Not in the diff** (e.g. a pre-existing bug on a touched line, or something structural) → fold it into the overall review summary body instead of forcing a line comment onto a line the PR didn't actually change.
 3. **Decide whether to post** (rule set 2026-11-19), based on who authored the PR/MR. Compare its author with the authenticated user: `gh pr view <n> --json author -q .author.login` against `gh api user -q .login` (GitLab: `glab mr view <n> -F json` `.author.username` against `glab api user` `.username`).
    - **My own work in progress** (I authored it): post by default, without asking. Still show the finalized comment list (findings, bodies, inline vs. summary) in the final report, with the review's link.
@@ -90,7 +92,7 @@ Skip this step entirely if there's no PR/MR (branch-only review) — there's not
 
 ### Step 7: Record the posting
 
-Set the doc's `PR comments` row to what Step 6 did: `Posted: N line comments + summary`, `Not posted (user declined)` or `Not posted (branch-only review)`. The doc is the durable record whether or not anything was posted.
+Set the doc's `PR comments` row to what Step 6 did: `Posted: N line comments + summary`, `Not posted (user declined)`, `Not posted (fixes not pushed)` or `Not posted (branch-only review)`. The doc is the durable record whether or not anything was posted.
 
 ### Step 8: Offer to browse
 
@@ -98,4 +100,4 @@ After saving, offer to open the review with `/browse`, same as `/pr-review` does
 
 ### Step 9: Ship check
 
-If there's a PR/MR and every fix-now finding now carries `Fixed in <sha>`, run `/pr-ship-check <number>`. It re-checks that gate itself, along with the PR's blocking threads, and says whether the PR ships, splits or simplifies first. If any fix-now finding is still open, skip this step and name what's left.
+If there's a PR/MR, every fix-now finding now carries `Fixed in <sha>`, and those commits are pushed, run `/pr-ship-check <number>`. It re-checks that gate itself, along with the PR's blocking threads, and says whether the PR ships, splits or simplifies first. If any fix-now finding is still open, skip this step and name what's left.
