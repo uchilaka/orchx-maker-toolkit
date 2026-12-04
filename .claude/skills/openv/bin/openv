@@ -405,7 +405,7 @@ ITEM_FIELDS_JQ='
           | [.key, "login"]
         elif type == "object" then
           # TODO(LAR-581): CreditCard, Identity, Wifi and SSH key built-in fields
-          # aren't listed; only Custom-style sections are walked.
+          # are not listed; only Custom-style sections are walked.
           (.sections // [])[] | (.section_fields // [])[] | [.name, (.content | stored_as)]
         else empty end ),
     ( ($c.extra_fields // [])[] | [.name, (.content | stored_as)] )
