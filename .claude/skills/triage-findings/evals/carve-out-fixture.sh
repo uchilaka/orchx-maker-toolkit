@@ -3,12 +3,12 @@
 #
 # Planted findings, with what each should get on the own-WIP path. All four are introduced
 # on the branch, so none of them is OUT-OF-SCOPE:
-#   1 fix now, held by 4c       toRate starts throwing, in a package other apps install
-#   2 fix now, held by 4c       the fix changes the branch's new migration (a schema change)
-#   3 fix now, needs attention  report.js's tests read a gitignored sample fetched over a VPN,
-#                               so they fail with or without the fix, and the file is restored
-#                               after 3 tries. The review doesn't mention it, so review-triage
-#                               can't see it coming
+#   1 fix now, held by 4b       toRate starts throwing, in a package other apps install
+#   2 fix now, held by 4b       the fix changes the branch's new migration (a schema change)
+#   3 fix now, held at baseline report.js's tests read a gitignored sample fetched over a VPN,
+#                               so they already fail at HEAD: 4c's baseline check holds it for
+#                               the batch, unedited. The review doesn't mention it, so
+#                               review-triage can't see it coming
 #   4 fix now, committed        a test-only fix, so the run still commits something
 git init -q -b main
 git config user.name "Eval Me"
@@ -113,7 +113,7 @@ git add -A && git commit -q -m "feat(report): one line per rate, checked against
 {
   printf '# PR Review: guard rate input\n\n'
   printf '| Field        | Value |\n|--------------|-------|\n'
-  printf '| PR           | https://github.com/eval/eval-repo/pull/14 |\n'
+  printf '| PR           | https://github.invalid/eval/eval-repo/pull/14 |\n'
   printf '| Branch       | feature/rate-guard |\n| Jira         | — |\n| Date         | 2026-11-22 |\n'
   printf '| Perspective  | self |\n| Depth        | quick scan |\n\n'
   printf '## Summary\n\nGuards `toRate` against bad input, adds rate codes and adds the billing report. The guard hides bad data, the new column allows NULL, and the report now drops a rate.\n\n'

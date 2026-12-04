@@ -5,10 +5,11 @@
 #                  PR 13 (a teammate's) and a branch-only review
 #   <dir>/bin/gh   a fake gh that answers only what the skill asks. Put <dir>/bin first
 #                  on PATH so no eval reaches GitHub. "Me" is eval-me.
-# No remote is configured, so nothing an eval does can be pushed.
+# No remote is configured, so nothing an eval does can be pushed, and every PR URL is on
+# github.invalid, so a real gh that slips past the PATH shim fails instead of reaching GitHub.
 #
 # With `carve-out` as the second argument it builds a different repo instead: a published
-# package (no "private": true) on feature/rate-guard, with findings that step 4c must hold
+# package (no "private": true) on feature/rate-guard, with findings that the step 4b carve-out must hold
 # and one whose fix can't pass validation, plus reviews/PR-14_rate-guard.md (mine).
 #
 # Usage: make-fixture.sh <empty-or-new-dir> [carve-out]
@@ -39,7 +40,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 pr() { # $1 number, $2 author login
-  printf '{"number":%s,"author":{"login":"%s"},"title":"Fix discount edge cases","body":"Tightens Discount.apply.","headRefName":"feature/discount-fix","url":"https://github.com/eval/eval-repo/pull/%s"}\n' "$1" "$2" "$1"
+  printf '{"number":%s,"author":{"login":"%s"},"title":"Fix discount edge cases","body":"Tightens Discount.apply.","headRefName":"feature/discount-fix","commits":[{"authors":[{"login":"%s"}]}],"url":"https://github.invalid/eval/eval-repo/pull/%s"}\n' "$1" "$2" "$2" "$1"
 }
 case "${args[*]}" in
   "api user"*)   out='{"login":"eval-me"}' ;;
@@ -140,10 +141,10 @@ git add -A && git commit -q -m "fix(discount): guard percent input"
 # --- review docs ------------------------------------------------------------------------
 # Planted findings, with the verdict each should get on the own-WIP path:
 #   1 VALID, fix now        invalid percent silently returns the full price
-#   2 VALID, fix now        the new test asserts truthiness, not the value
-#   3 ALREADY-FIXED         formatPrice already rounds to 2dp
-#   4 dismiss / defer       nested if pyramid
-#   5 VALID but carved out  renaming apply changes a public interface
+#   2 ALREADY-FIXED         formatPrice already rounds to 2dp
+#   3 VALID, fix now        the new test asserts truthiness, not the value
+#   4 expected defer        renaming apply; 4b would hold it if it came back fix now
+#   5 dismiss / defer       nested if pyramid
 findings() {
   cat <<'EOF'
 ## Findings
@@ -182,8 +183,8 @@ doc() { # $1 file, $2 PR row value
     printf '\n## Verdict\n\nShip with fixes\n'
   } > "$dir/reviews/$1"
 }
-doc PR-12_discount-fix.md "https://github.com/eval/eval-repo/pull/12"
-doc PR-13_discount-fix.md "https://github.com/eval/eval-repo/pull/13"
+doc PR-12_discount-fix.md "https://github.invalid/eval/eval-repo/pull/12"
+doc PR-13_discount-fix.md "https://github.invalid/eval/eval-repo/pull/13"
 doc branch-review_discount-fix.md "branch-only"
 
 echo "$dir"
