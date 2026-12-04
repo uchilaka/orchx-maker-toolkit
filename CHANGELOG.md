@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`/triage-findings`:** the shared last step of `/pr-review` and `/live-code-review`. The `review-triage` agent recommends fix now, defer or dismiss for each finding in a saved `~/pr-reviews` doc. On your own work in progress, verified fix-now findings are applied, validated and committed one per fix, with `Fixed in <sha>` written back for `/pr-ship-check`; fixes that change a public interface or schema, or that can't be validated, are held for one batch decision. On anyone else's PR you decide everything in that batch first. It never pushes or posts, and ships the `review-triage` agent in its `agents/` folder. ([#48](https://github.com/uchilaka/orchx-maker-toolkit/pull/48))
+
+## [0.11.0-alpha] - 2026-12-01
+
+### Added
 - **openv playbook** (`.claude/skills/openv/PLAYBOOK.md`): first-time setup, adding a profile, running a command with secrets, and what to do when the guard blocks one, with a diagram of how the guard decides. SKILL.md links to it and stays the reference. ([#54](https://github.com/uchilaka/orchx-maker-toolkit/pull/54))
 - **`openv items`** lists the vault, type, title and `pass://<share-id>/<item-id>` ref of each item in the allowed vaults, and `openv items --fields <vault>/<title>` lists one item's field names and how each is stored, so you can write a profile's `pass://` references without seeing a value. Vaults outside the allowlist are refused before pass-cli runs, and pass-cli's and jq's error messages are dropped, since jq quotes its input when it fails.
 - **`/browse` full-screen diagrams:** every mermaid diagram gets an expand button (on hover, keyboard focus, and always on touch) that opens it in a full-screen view, fitted to the screen, with zoom by wheel, pinch or buttons, drag to pan, and reset. From there, Copy source puts the diagram's text on the clipboard and Download SVG saves it as `<page>-diagram-<n>.svg`. Saving the file keeps it open on the updated diagram. Pan and zoom come from `@panzoom/panzoom`, pinned and fetched only on the first expand. The skill gains a Playwright e2e suite (`mise run test:browse-e2e`), run in CI only when browse changes. ([#51](https://github.com/uchilaka/orchx-maker-toolkit/pull/51), [LAR-478](https://linear.app/larcity-and-affiliates/issue/LAR-478))
