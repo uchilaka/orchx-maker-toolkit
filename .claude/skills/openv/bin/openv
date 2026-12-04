@@ -30,7 +30,7 @@ Commands:
   status [--check] [--json]       Profiles, vault allowlist, deps (--check: login)
   run <env> -- <cmd>...           Run a command with the profile's secrets, masked
   export <env>                    Print export lines for eval (terminal only, not agents)
-  items [--vault V]               Item titles and types in the allowed vaults
+  items [--vault V]               Vault, type, title and pass:// ref of allowed items
   items --fields <vault>/<title>  One item's field names and types, never values
   version                         Print the version
 USAGE
@@ -387,12 +387,15 @@ cmd_export() {
 # name and the type it's stored as, and reads a value only to skip an empty
 # login field. Shapes, from S1: login fields under .item.content.content.Login,
 # custom ones under .Custom.sections[].section_fields[] as {name, content:
-# {<Type>: value}}, extra fields the same way, and the note on every item.
+# {<Type>: value}}, extra fields the same way, and the note on every item. A
+# kind with no fields (a Note) may be a bare string. Names are set by whoever
+# shares the vault, so control characters become "?" (see ITEM_LIST_JQ).
 ITEM_FIELDS_JQ='
   def stored_as: if type == "object" then (keys[0] // "unknown") else "unknown" end;
+  def clean: gsub("[[:cntrl:]]"; "?");
   .item.content as $c
   | ( if (($c.note // "") | length) > 0 then ["note", "note"] else empty end ),
-    ( ($c.content // {}) | to_entries[]
+    ( ($c.content // {}) | if type == "object" then to_entries[] else empty end
       | .key as $kind | .value
       | if $kind == "Login" then
           to_entries[]
@@ -404,6 +407,17 @@ ITEM_FIELDS_JQ='
         else empty end ),
     ( ($c.extra_fields // [])[] | [.name, (.content | stored_as)] )
   | select((.[0] | type) == "string")
+  | map(clean) | @tsv
+'
+
+# What `items` keeps from `item list --output json`, which carries no values
+# (S1). Titles come from whoever shares the vault: @tsv escapes a tab or
+# newline, but an escape sequence would still reach the terminal or an agent's
+# transcript, so every control character becomes "?".
+ITEM_LIST_JQ='
+  .items[]
+  | [$v, .item_type, .title, "pass://\(.share_id)/\(.id)"]
+  | map(if type == "string" then gsub("[[:cntrl:]]"; "?") else . end)
   | @tsv
 '
 
@@ -411,53 +425,65 @@ require_jq() {
   [ -n "$(dep_path jq)" ] || die "jq not found (brew install jq)"
 }
 
-is_allowed() { grep -Fxq -- "$1" <<<"$2"; }
+# A vault or title openv hands to pass-cli: not empty, one line, and not
+# something pass-cli would read as an option.
+plain_arg() {
+  case "$1" in '' | -* | *$'\n'* | *$'\r'*) return 1 ;; esac
+}
 
-# Titles and types from `item list`, which carries no values (S1), per allowed
-# vault, or for one with --vault. --fields <vault>/<title> lists one item's
-# field names and types. pass-cli's and jq's stderr are dropped on both paths:
-# an error message can quote its input, and on --fields the input is values.
+# Whole-line match against the allowlist. Not `grep -Fx`: it reads a pattern
+# with a newline as several patterns, so "Work<newline>Secrets" matched Work.
+is_allowed() {
+  plain_arg "$1" || return 1
+  local line
+  while IFS= read -r line; do [ "$line" = "$1" ] && return 0; done <<<"$2"
+  return 1
+}
+
+# Vault, type, title and pass:// ref from `item list` per allowed vault, or for
+# one with --vault. --fields <vault>/<title> lists one item's field names and
+# types. pass-cli's and jq's stderr are dropped on both paths: an error message
+# can quote its input, and on --fields the input is values. pass-cli gets no
+# stdin, so a prompt can't eat the vault names the loop reads.
 cmd_items() {
-  local vault="" fields=""
+  local vault="" fields="" title=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --vault | --fields)
-        [ $# -ge 2 ] || die "items: $1 needs a value"
-        if [ "$1" = --vault ]; then vault="$2"; else fields="$2"; fi
-        shift ;;
+      --vault) [ $# -ge 2 ] && [ -n "$2" ] || die "items: $1 needs a value"; vault="$2"; shift ;;
+      --fields) [ $# -ge 2 ] && [ -n "$2" ] || die "items: $1 needs a value"; fields="$2"; shift ;;
       *) die "items: unknown option $1" ;;
     esac
     shift
   done
   [ -z "$vault" ] || [ -z "$fields" ] || die "items: use --vault or --fields, not both"
+  if [ -n "$fields" ]; then
+    case "$fields" in */*) ;; *) die "items: --fields takes <vault>/<title>" ;; esac
+    vault="${fields%%/*}" title="${fields#*/}"
+    [ -n "$vault" ] && plain_arg "$title" \
+      || die "items: --fields takes <vault>/<title>, a one-line title not starting with -"
+  fi
 
   local project vfile allowed
   project="$(project_name)"
   vfile="$(vaults_file "$project")"
   allowed="$(read_list "$vfile")"
   [ -n "$allowed" ] || die "no vaults allowed: list vault names in ${vfile:-$CONFIG_DIR/vaults}, one per line"
-
-  if [ -n "$fields" ]; then
-    local fvault="${fields%%/*}" title="${fields#*/}"
-    case "$fields" in */*) ;; *) die "items: --fields takes <vault>/<title>" ;; esac
-    [ -n "$fvault" ] && [ -n "$title" ] || die "items: --fields takes <vault>/<title>"
-    is_allowed "$fvault" "$allowed" || die "vault \"$fvault\" isn't in the vault allowlist (${vfile})"
-    require_pass_cli; require_jq
-    pass-cli item view --vault-name "$fvault" --item-title "$title" --output json 2>/dev/null \
-      | jq -r "$ITEM_FIELDS_JQ" 2>/dev/null \
-      || die "couldn't read the fields of \"$title\" in \"$fvault\" (logged in? try 'openv status --check')"
-    return 0
-  fi
-
   if [ -n "$vault" ]; then
     is_allowed "$vault" "$allowed" || die "vault \"$vault\" isn't in the vault allowlist (${vfile})"
     allowed="$vault"
   fi
   require_pass_cli; require_jq
+
+  if [ -n "$fields" ]; then
+    pass-cli item view --vault-name "$vault" --item-title "$title" --output json </dev/null 2>/dev/null \
+      | jq -r "$ITEM_FIELDS_JQ" 2>/dev/null \
+      || die "couldn't read the fields of \"$title\" in \"$vault\" (logged in? try 'openv status --check')"
+    return 0
+  fi
   local v
   while IFS= read -r v; do
-    pass-cli item list "$v" --output json 2>/dev/null \
-      | jq -r --arg v "$v" '.items[] | [$v, .item_type, .title, "pass://\(.share_id)/\(.id)"] | @tsv' 2>/dev/null \
+    pass-cli item list "$v" --output json </dev/null 2>/dev/null \
+      | jq -r --arg v "$v" "$ITEM_LIST_JQ" 2>/dev/null \
       || die "couldn't list vault \"$v\" (logged in? try 'openv status --check')"
   done <<<"$allowed"
 }

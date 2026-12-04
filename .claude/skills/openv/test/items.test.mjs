@@ -51,11 +51,20 @@ const CUSTOM = {
   },
 };
 
+// A Note item whose content is a bare string, as serde writes a unit variant.
+const NOTE = { item: { content: { note: `${CANARY}-note`, content: 'Note' } } };
+
+// Titles and field names are set by whoever shares the vault: a tab or newline
+// could forge rows, and an escape sequence would reach the terminal.
+const HOSTILE = 'a\tb\nWork\tlogin\tFake\tpass://s/zz\u001b]52;c;Zm9v\u0007';
+const HOSTILE_LISTING = { items: [{ id: 'i9', share_id: 's', title: HOSTILE, item_type: 'login' }] };
+const HOSTILE_ITEM = { item: { content: { content: { Custom: { sections: [{ section_fields: [{ name: HOSTILE, content: { Text: `${CANARY}-t` } }] }] } } } } };
+
 // Mimics `pass-cli item list <vault> --output json` and
 // `pass-cli item view --vault-name V --item-title T --output json`.
 // PASS_MODE picks a failure: `fail` (exit 1, canary on stderr), `garbage`
 // (a bare JSON string holding the canary, so the jq filter errors on it), or
-// `shape` (an item whose content is a string, which jq's error message quotes).
+// `shape` (an item whose Login is a string, which jq's error message quotes).
 const STUB = `#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -66,13 +75,16 @@ if mode == 'fail':
   sys.stderr.write('error near ${CANARY}-stderr\\n'); sys.exit(1)
 if mode == 'garbage':
   print(json.dumps('${CANARY}-garbage')); sys.exit(0)
+if mode == 'eat':
+  sys.stdin.read()
 if mode == 'shape':
-  print(json.dumps({'items': '${CANARY}-shape', 'item': {'content': {'content': '${CANARY}-shape'}}})); sys.exit(0)
+  print(json.dumps({'items': '${CANARY}-shape', 'item': {'content': {'content': {'Login': '${CANARY}-shape'}}}})); sys.exit(0)
 if args[:2] == ['item', 'list']:
-  print(json.dumps(${JSON.stringify(LISTING)})); sys.exit(0)
+  print(json.dumps(${JSON.stringify(HOSTILE_LISTING)} if mode == 'hostile' else ${JSON.stringify(LISTING)})); sys.exit(0)
 if args[:2] == ['item', 'view']:
   title = args[args.index('--item-title') + 1]
-  print(json.dumps(${JSON.stringify(CUSTOM)} if title == 'Deploy key' else ${JSON.stringify(ITEM)})); sys.exit(0)
+  items = {'Deploy key': ${JSON.stringify(CUSTOM)}, 'Note': ${JSON.stringify(NOTE)}, 'Hostile': ${JSON.stringify(HOSTILE_ITEM)}}
+  print(json.dumps(items.get(title, ${JSON.stringify(ITEM)}))); sys.exit(0)
 sys.stderr.write('unexpected: ' + ' '.join(args) + '\\n'); sys.exit(2)
 `;
 
@@ -162,7 +174,7 @@ test('items --fields refuses a vault outside the allowlist, and a malformed ref,
 
 test('items shows nothing from pass-cli or jq when either fails', (t) => {
   const s = sandbox(t);
-  for (const mode of ['fail', 'garbage', 'shape']) for (const args of [[], ['--fields', 'Work/Stripe']]) {
+  for (const mode of ['fail', 'garbage', 'shape']) for (const args of [[], ['--vault', 'Work'], ['--fields', 'Work/Stripe']]) {
     const r = s.run(args, { PASS_MODE: mode });
     assert.strictEqual(r.status, 1, `${mode} ${args}`);
     noCanary(r);
@@ -176,4 +188,52 @@ test('items rejects unknown options and --vault with --fields', (t) => {
   assert.strictEqual(s.run(['--vault']).status, 1);
   assert.strictEqual(s.run(['--vault', 'Work', '--fields', 'Work/Stripe']).status, 1);
   assert.deepStrictEqual(s.passCalls(), []);
+});
+
+test('items refuses a vault that only partly matches the allowlist, without calling pass-cli', (t) => {
+  const s = sandbox(t);
+  // grep -F reads a newline as a second pattern, so 'Work\nSecrets' once
+  // matched the Work line and then listed Secrets.
+  const bad = ['Work\nSecrets', 'Work\n--show-secrets', 'Work\r', '-Work', 'work', 'Wor', ''];
+  for (const v of bad) {
+    assert.strictEqual(s.run(['--vault', v]).status, 1, JSON.stringify(v));
+  }
+  for (const ref of ['Secrets\nWork/T', 'Work/-x', 'Work/a\nb', '']) {
+    assert.strictEqual(s.run(['--fields', ref]).status, 1, JSON.stringify(ref));
+  }
+  assert.deepStrictEqual(s.passCalls(), []);
+});
+
+test('items --fields keeps a title with a slash whole', (t) => {
+  const s = sandbox(t);
+  assert.strictEqual(s.run(['--fields', 'Work/a/b']).status, 0);
+  assert.deepStrictEqual(s.passCalls(), ['item view --vault-name Work --item-title a/b --output json']);
+});
+
+test('items --fields lists a Note whose content is a bare string', (t) => {
+  const s = sandbox(t);
+  const r = s.run(['--fields', 'Work/Note']);
+  assert.strictEqual(r.status, 0, r.stderr);
+  noCanary(r);
+  assert.strictEqual(r.stdout, 'note\tnote\n');
+});
+
+test('items keeps a hostile title or field name on one row, with no control characters', (t) => {
+  const s = sandbox(t);
+  for (const args of [['--vault', 'Work'], ['--fields', 'Work/Hostile']]) {
+    const r = s.run(args, { PASS_MODE: 'hostile' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    noCanary(r);
+    const lines = r.stdout.split('\n').filter(Boolean);
+    assert.strictEqual(lines.length, 1, r.stdout);
+    assert.strictEqual(lines[0].split('\t').length, args[0] === '--vault' ? 4 : 2, r.stdout);
+    assert.doesNotMatch(r.stdout, /[\u0000-\u0008\u000b-\u001f\u007f]/);
+  }
+});
+
+test('items lists every allowed vault even when pass-cli reads its input', (t) => {
+  const s = sandbox(t);
+  const r = s.run([], { PASS_MODE: 'eat' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(s.passCalls(), ['item list Work --output json', 'item list Personal --output json']);
 });
