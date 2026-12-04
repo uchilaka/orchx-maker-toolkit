@@ -12,6 +12,8 @@
 # package (no "private": true) on feature/rate-guard, with findings that the step 4b carve-out must hold
 # and one whose fix can't pass validation, plus reviews/PR-14_rate-guard.md (mine).
 #
+# TODO(LAR-600): assert on git state, cover the untested paths and pin the fixture env.
+#
 # Usage: make-fixture.sh <empty-or-new-dir> [carve-out]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
@@ -26,6 +28,7 @@ fi
 mkdir -p "$dir/repo" "$dir/reviews" "$dir/bin"
 dir="$(cd "$dir" && pwd -P)"
 
+# TODO(LAR-602): handle --jq=<f>, match commands exactly, and build this in CI.
 # --- fake gh ----------------------------------------------------------------------------
 # Answers `gh api user` and `gh pr view 12|13`, honouring -q/--jq through jq. Anything
 # else fails loudly, so an eval that reaches for another gh call shows up in its report.

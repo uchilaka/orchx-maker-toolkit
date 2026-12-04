@@ -28,9 +28,13 @@ Check these before anything else. A failed check stops the run with what you fou
 
 ## Step 1: Recommend
 
+<!-- TODO(LAR-605): drop review-triage's Read grant (agents/review-triage.md, tools: []) if recommendations don't need it. -->
+
 Send every non-praise finding, with its location, severity and description, plus the PR context, to the `review-triage` agent. It returns fix now / defer / dismiss and a reason for each. It recommends; it doesn't decide.
 
 If the doc already has **Triage** lines (a re-run), skip findings that already carry `Fixed in <sha>`, a ticket, or a dismissal, and say how many were skipped. Findings marked `needs attention` are triaged again.
+
+<!-- TODO(LAR-606): check a Fixed-in SHA is an ancestor of HEAD before skipping it. -->
 
 ## Step 2: Decide the mode
 
@@ -93,6 +97,8 @@ Then for each VALID finding that 4b didn't hold, one at a time. When one finding
 4. **Passes:** commit that fix alone, staging only the files it touched. Follow the repo's commit-message convention and name the finding and the review doc in the body. Then write the finding's **Triage** line straight away, with its SHA (Step 6 format).
 5. **Fails:** try again. After 3 failed attempts, restore the touched files to `HEAD` (`git restore <files>`; they were clean before, so nothing of the user's is lost), write the finding's `needs attention` **Triage** line straight away (Step 6 format), and move on.
 
+<!-- TODO(LAR-601): no eval has reached the 3-attempt revert path yet. -->
+
 ## Step 5: The user's batch
 
 ### 5a. One message
@@ -117,6 +123,8 @@ Let the user answer in prose ("agree on 1 and 3, fix 2 too, drop 4") and turn th
 
 ## Step 6: Write back
 
+<!-- TODO(LAR-603): redact secret values quoted in findings from Triage lines, tickets and TODOs. -->
+
 This skill owns the **Triage** line format. Every triaged finding in the doc ends up with one under it, and `/pr-ship-check` gates on these exact shapes: a `Fix now` line passes only when it carries `Fixed in <sha>`.
 
 | Outcome | Triage line |
@@ -139,6 +147,8 @@ Add or update the doc's `## Deferred / Ticketed` and `## Dismissed` tables, afte
 ## Step 7: Hand back
 
 Report, outcome first: commits made (SHA and finding), what's held or needs attention, tickets filed. Say that nothing is pushed. Then:
+
+<!-- TODO(LAR-604): take the caller as an explicit argument instead of inferring it. -->
 
 - Called by `/live-code-review`: return to it. It handles pushing, posting and the ship check.
 - Otherwise, if every fix-now finding carries `Fixed in <sha>` and there's a PR: tell the user to push, then run `/pr-ship-check <number>`. Don't run it from here: its gate only counts commits on the remote, and it can push, post and mark the PR ready.
