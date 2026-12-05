@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+// Check a finished /explain-diff page before it's published.
+//
+//   node check-page.mjs <page.html>
+//
+// Exit 0: prints "ok: …" with the counts. Exit 1: prints one problem per line.
+// Exit 2: usage, or the file can't be read.
+//
+// What it checks, and why:
+//   - no data-placeholder left: the template's example content must not ship
+//   - a <title> in the first 8KB that names the page (no "X: explainer")
+//   - the quiz data parses, and every question is fair and answerable: 3-4
+//     options, exactly one correct, a "why" on every option, a section that
+//     exists on the page, and the right answer not always in the same slot
+//   - every change card is tested by at least one question
+//   - the page is visual: at least one diagram, and one in #how
+//   - mermaid blocks have no raw "<" (it ends the block in HTML)
+//   - scripts load only from the artifact CDN allowlist
+//   - no secret-looking value copied from the diff
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const KINDS = new Set(['recall', 'predict', 'why', 'apply', 'locate']);
+const SCRIPT_HOSTS = ['https://cdnjs.cloudflare.com/', 'https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/', 'https://cdn.tailwindcss.com/', 'https://code.jquery.com/'];
+const SECRETS = [
+  [/AKIA[0-9A-Z]{16}/, 'an AWS access key id'],
+  [/\bgh[pousr]_[A-Za-z0-9]{30,}/, 'a GitHub token'],
+  [/\bgithub_pat_[A-Za-z0-9_]{30,}/, 'a GitHub token'],
+  [/\bsk-[A-Za-z0-9_-]{20,}/, 'an API key (sk-…)'],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/, 'a Slack token'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'a private key'],
+  [/\b(?:password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["']?[A-Za-z0-9+/_\-]{16,}/i, 'a credential assignment'],
+];
+
+const idsOf = (html) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+const sectionBody = (html, id) => {
+  const start = html.search(new RegExp(`<section\\b[^>]*\\bid="${id}"`));
+  if (start < 0) return null;
+  const end = html.indexOf('</section>', start);
+  return html.slice(start, end < 0 ? undefined : end);
+};
+
+export function check(page) {
+  const problems = [];
+  // Comments (the template's own instructions among them) aren't page content.
+  const html = page.replace(/<!--[\s\S]*?-->/g, '');
+
+  if (/\bdata-placeholder\b/.test(html)) problems.push('template content left in: remove every data-placeholder element\'s example content and the attribute');
+
+  const title = html.slice(0, 8192).match(/<title>([^<]*)<\/title>/);
+  if (!title || !title[1].trim()) problems.push('no <title> in the first 8KB');
+  else if (/[:|]| [-–—] /.test(title[1])) problems.push(`title "${title[1]}" carries an explanation; name the change, and put the explanation in the publish description`);
+  else if (title[1].length > 60) problems.push(`title is ${title[1].length} characters; name it in a few words`);
+
+  const ids = idsOf(html);
+  const cards = [...html.matchAll(/<article\b[^>]*>/g)]
+    .map((m) => m[0])
+    .filter((tag) => /\bclass="[^"]*\bchange\b/.test(tag))
+    .map((tag) => (tag.match(/\sid="([^"]+)"/) || [])[1]);
+  if (cards.length === 0) problems.push('no article.change cards: explain the diff by concern, one card each');
+  if (cards.some((id) => !id)) problems.push('a change card has no id, so no question can point at it');
+
+  const diagrams = (html.match(/<figure\b[^>]*\bclass="[^"]*\bdiagram\b/g) || []).length;
+  if (diagrams === 0) problems.push('no figure.diagram: the page explains with pictures first');
+  const how = sectionBody(html, 'how');
+  if (!how) problems.push('no section#how');
+  else if (!/\bclass="[^"]*\bdiagram\b/.test(how)) problems.push('section#how has no diagram of the mechanism');
+
+  for (const m of html.matchAll(/<pre\b[^>]*\bclass="[^"]*\bmermaid\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/g)) {
+    if (m[1].includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${m[1].trim().slice(0, 40)})`);
+  }
+
+  for (const m of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
+    if (!SCRIPT_HOSTS.some((h) => m[1].startsWith(h))) problems.push(`script from ${m[1]} is blocked in artifacts`);
+  }
+
+  for (const [re, what] of SECRETS) {
+    const hit = html.match(re);
+    if (hit) problems.push(`looks like ${what} ("${hit[0].slice(0, 12)}…"); replace the value with <redacted>`);
+  }
+
+  let quiz;
+  const raw = html.match(/<script\b[^>]*\bid="quiz-data"[^>]*>([\s\S]*?)<\/script>/);
+  if (!raw) problems.push('no quiz-data script');
+  else {
+    try { quiz = JSON.parse(raw[1]); } catch (e) { problems.push(`quiz-data isn't valid JSON: ${e.message}`); }
+  }
+  const qs = (quiz && Array.isArray(quiz.questions)) ? quiz.questions : null;
+  if (quiz && !qs) problems.push('quiz-data has no questions array');
+  if (qs) {
+    if (qs.length < 3 || qs.length > 10) problems.push(`${qs.length} questions; write 3 to 10 (5 to 8 for most diffs)`);
+    const seen = new Set();
+    const rightSlots = [];
+    qs.forEach((q, i) => {
+      const at = `question ${i + 1}${q && q.id ? ` (${q.id})` : ''}`;
+      if (!q || typeof q !== 'object') { problems.push(`${at} isn't an object`); return; }
+      if (!/^[a-z0-9][a-z0-9-]*$/.test(q.id || '')) problems.push(`${at}: id must be lowercase letters, digits and hyphens`);
+      else if (seen.has(q.id)) problems.push(`${at}: duplicate id`);
+      seen.add(q.id);
+      if (!KINDS.has(q.kind)) problems.push(`${at}: kind must be one of ${[...KINDS].join(', ')}`);
+      if (!q.prompt || !String(q.prompt).trim()) problems.push(`${at}: no prompt`);
+      if (!q.section || !ids.has(q.section)) problems.push(`${at}: section "${q.section}" isn't an id on the page`);
+      const opts = Array.isArray(q.options) ? q.options : [];
+      if (opts.length < 3 || opts.length > 4) problems.push(`${at}: ${opts.length} options; give 3 or 4`);
+      const right = opts.filter((o) => o && o.correct === true).length;
+      if (right !== 1) problems.push(`${at}: ${right} correct options; exactly one must be correct`);
+      opts.forEach((o, oi) => {
+        if (!o || !String(o.text || '').trim()) problems.push(`${at}, option ${oi + 1}: no text`);
+        if (!o || !String(o.why || '').trim()) problems.push(`${at}, option ${oi + 1}: no "why"; every option explains itself`);
+      });
+      rightSlots.push(opts.findIndex((o) => o && o.correct === true));
+    });
+    if (qs.length >= 3 && new Set(rightSlots).size === 1) problems.push(`the right answer is option ${rightSlots[0] + 1} in every question; vary its position`);
+    const tested = new Set(qs.map((q) => q && q.section));
+    for (const id of cards.filter(Boolean)) if (!tested.has(id)) problems.push(`change card #${id} has no question; test each change at least once`);
+  }
+
+  return { problems, counts: { questions: qs ? qs.length : 0, changes: cards.length, diagrams } };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const file = process.argv[2];
+  if (!file || process.argv.length > 3) { console.error('usage: check-page.mjs <page.html>'); process.exit(2); }
+  let html;
+  try { html = readFileSync(file, 'utf8'); } catch (e) { console.error(`can't read ${file}: ${e.message}`); process.exit(2); }
+  const { problems, counts } = check(html);
+  if (problems.length) { for (const p of problems) console.log(p); process.exit(1); }
+  console.log(`ok: ${counts.questions} questions, ${counts.changes} changes, ${counts.diagrams} diagrams`);
+}

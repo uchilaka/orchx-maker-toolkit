@@ -1,0 +1,439 @@
+<title>openv Guard Hook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!--
+  /explain-diff page template. Copy it, then replace every element marked
+  data-placeholder (and remove the attribute). The example content explains
+  a real change so the template renders as a working page; none of it may
+  survive into a finished page. scripts/check-page.mjs enforces that.
+
+  Slots, top to bottom:
+    header.hero        the change's name, the one-sentence answer, meta chips
+    section#why        why it changed: the problem before, with evidence,
+                       and a before/after diagram
+    section#how        how it works now: one diagram of the mechanism
+    section#changes    one article.change per concern (not per file)
+    section#tradeoffs  what was rejected, deferred or left risky
+    section#terms      terms, one clause each (drop the section if none)
+    section#quiz       questions live in the quiz-data JSON below
+
+  Diagrams: <pre class="mermaid"> renders natively in artifacts. Escape <
+  and & inside it. Inline SVG takes its colors from the tokens below.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one reading column (about 68ch) under a sticky row of section
+   links. Change cards read like annotated diff hunks; the quiz closes the
+   page as a checklist you work down. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #18202c;
+  --muted: #586374;
+  --rule: #dce1e9;
+  --accent: #2446d3;
+  --accent-ink: #ffffff;
+  --accent-soft: #e5eafc;
+  --mark: #ffe48f;
+  --code-bg: #edf0f5;
+  --add-bg: #e3f3e7;
+  --add-fg: #1b6532;
+  --del-bg: #fae8e8;
+  --del-fg: #9d2222;
+  --good: #1b7341;
+  --bad: #b02a1e;
+  --font-display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --step--1: 0.8125rem;
+  --step-0: 1rem;
+  --step-1: 1.1875rem;
+  --step-2: 1.5rem;
+  --step-3: 2.125rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0f131a; --surface: #161c26; --ink: #e5eaf2; --muted: #9aa5b7; --rule: #283141;
+    --accent: #8fa5ff; --accent-ink: #0c1120; --accent-soft: #1c2541; --mark: #5c4d12;
+    --code-bg: #1b2230; --add-bg: #13301e; --add-fg: #82d79e; --del-bg: #381717; --del-fg: #f29b9b;
+    --good: #72d59c; --bad: #ff8e84;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0f131a; --surface: #161c26; --ink: #e5eaf2; --muted: #9aa5b7; --rule: #283141;
+  --accent: #8fa5ff; --accent-ink: #0c1120; --accent-soft: #1c2541; --mark: #5c4d12;
+  --code-bg: #1b2230; --add-bg: #13301e; --add-fg: #82d79e; --del-bg: #381717; --del-fg: #f29b9b;
+  --good: #72d59c; --bad: #ff8e84;
+  color-scheme: dark;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 var(--step-0)/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 4rem;
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 10; background: var(--paper);
+}
+.page { max-width: 46rem; margin: 0 auto; display: grid; gap: 3rem; }
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: var(--step-3); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: var(--step-2); font-weight: 700; }
+h3 { font-size: var(--step-1); font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent); text-underline-offset: 0.15em; }
+a:focus-visible, button:focus-visible, input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+code { font: 0.9em var(--font-mono); background: var(--code-bg); padding: 0.05em 0.3em; border-radius: 3px; }
+mark { background: var(--mark); color: var(--ink); padding: 0 0.15em; border-radius: 2px; }
+.eyebrow { font: 500 var(--step--1)/1.3 var(--font-mono); color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+section { display: grid; gap: 1rem; scroll-margin-top: 4rem; }
+section > .lede { font-size: var(--step-1); }
+
+/* Sticky section links */
+nav.toc {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: var(--paper); border-bottom: 1px solid var(--rule);
+  margin: 0 calc(-1 * max(16px, env(safe-area-inset-left, 0px)));
+  padding-block: 0.6rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  overflow-x: auto;
+}
+nav.toc ol { list-style: none; margin: 0 auto; padding: 0; display: flex; gap: 0.4rem 1.1rem; max-width: 46rem; white-space: nowrap; }
+nav.toc a { font: 500 var(--step--1) var(--font-mono); color: var(--muted); text-decoration: none; }
+nav.toc a:hover { color: var(--accent); }
+
+/* Hero */
+header.hero { display: grid; gap: 1rem; padding-block: 2.5rem 0; }
+header.hero .answer { font-size: var(--step-1); max-width: 60ch; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 0; padding: 0; }
+.chips li { font: var(--step--1) var(--font-mono); border: 1px solid var(--rule); background: var(--surface); padding: 0.2rem 0.55rem; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.chips .add { color: var(--add-fg); }
+.chips .del { color: var(--del-fg); }
+
+/* Diagrams */
+figure.diagram { margin: 0; display: grid; gap: 0.5rem; }
+figure.diagram > .canvas { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 1rem; overflow-x: auto; }
+figure.diagram pre.mermaid { margin: 0; background: transparent; }
+figure.diagram figcaption { font-size: var(--step--1); color: var(--muted); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.pair > * { min-width: 0; }
+.pair .label { font: 500 var(--step--1) var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; }
+.pair .before .label { color: var(--del-fg); }
+.pair .after .label { color: var(--add-fg); }
+
+/* Change cards */
+.changes { display: grid; gap: 1.5rem; }
+article.change { display: grid; gap: 0.75rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 1.25rem; min-width: 0; scroll-margin-top: 4rem; }
+article.change .files { font: var(--step--1) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
+.hunk { border: 1px solid var(--rule); border-radius: 4px; overflow-x: auto; background: var(--code-bg); }
+.hunk .at { font: var(--step--1) var(--font-mono); color: var(--accent); padding: 0.35rem 0.75rem; border-bottom: 1px solid var(--rule); }
+.hunk pre { margin: 0; padding: 0.5rem 0; font: 0.8125rem/1.55 var(--font-mono); }
+.hunk pre span { display: block; padding: 0 0.75rem; white-space: pre; }
+.hunk .a { background: var(--add-bg); color: var(--add-fg); }
+.hunk .d { background: var(--del-bg); color: var(--del-fg); }
+.note { display: grid; grid-template-columns: auto 1fr; gap: 0.6rem; align-items: baseline; font-size: var(--step--1); }
+.note > b { font: 500 var(--step--1) var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+
+/* Trade-offs and terms */
+dl.terms, dl.tradeoffs { display: grid; grid-template-columns: minmax(8rem, max-content) 1fr; gap: 0.6rem 1.25rem; margin: 0; }
+dl dt { font-weight: 600; }
+dl dd { margin: 0; min-width: 0; }
+@media (max-width: 30rem) { dl.terms, dl.tradeoffs { grid-template-columns: 1fr; } dl dd { margin-bottom: 0.5rem; } }
+
+/* Quiz */
+.quiz-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 0.75rem; }
+.score { font: 500 var(--step-0) var(--font-mono); font-variant-numeric: tabular-nums; }
+.meter { height: 6px; background: var(--rule); border-radius: 999px; overflow: hidden; }
+.meter > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width 200ms ease; }
+#quiz-list { display: grid; gap: 1.25rem; }
+fieldset.q { border: 1px solid var(--rule); background: var(--surface); border-radius: 6px; margin: 0; padding: 1.1rem 1.25rem; display: grid; gap: 0.75rem; min-width: 0; }
+fieldset.q legend { padding: 0; display: contents; }
+.q .kind { font: 500 var(--step--1) var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.q .prompt { font-weight: 600; }
+.q pre { margin: 0; padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 4px; overflow-x: auto; font: 0.8125rem/1.5 var(--font-mono); }
+.q .opts { display: grid; gap: 0.5rem; }
+.q label { display: grid; grid-template-columns: auto 1fr; gap: 0.6rem; align-items: start; padding: 0.55rem 0.7rem; border: 1px solid var(--rule); border-radius: 4px; cursor: pointer; }
+.q label:hover { border-color: var(--accent); }
+.q input { margin: 0.3rem 0 0; accent-color: var(--accent); }
+.q label.is-right { border-color: var(--good); box-shadow: inset 3px 0 0 var(--good); }
+.q label.is-wrong { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
+.q.answered label { cursor: default; }
+.q .feedback { font-size: var(--step--1); display: grid; gap: 0.35rem; }
+.q .feedback .verdict { font-weight: 600; }
+.q .feedback .verdict.right { color: var(--good); }
+.q .feedback .verdict.wrong { color: var(--bad); }
+.summary { border-top: 1px solid var(--rule); padding-top: 1rem; display: grid; gap: 0.75rem; }
+button.reset { justify-self: start; font: 500 var(--step--1) var(--font-mono); color: var(--accent); background: var(--accent-soft); border: 1px solid transparent; border-radius: 4px; padding: 0.45rem 0.8rem; cursor: pointer; }
+button.reset:hover { border-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .meter > span { transition: none; } html { scroll-behavior: auto; } }
+html { scroll-behavior: smooth; }
+</style>
+
+<nav class="toc" aria-label="Sections">
+  <ol>
+    <li><a href="#why">Why</a></li>
+    <li><a href="#how">How it works</a></li>
+    <li><a href="#changes">Changes</a></li>
+    <li><a href="#tradeoffs">Trade-offs</a></li>
+    <li><a href="#terms">Terms</a></li>
+    <li><a href="#quiz">Quiz</a></li>
+  </ol>
+</nav>
+
+<main class="page">
+  <header class="hero" data-placeholder>
+    <p class="eyebrow">orchx-maker-toolkit · PR #52 · merged</p>
+    <h1>openv's guard now runs before every shell command</h1>
+    <p class="answer">Claude Code now asks openv's guard before running any Bash or Monitor command, and the guard refuses the few that would print a Proton Pass secret. If the guard itself goes missing, only the commands it would have checked are blocked, so you can still repair the install.</p>
+    <ul class="chips">
+      <li><a href="https://github.com/uchilaka/orchx-maker-toolkit/pull/52">#52</a></li>
+      <li>12 files</li>
+      <li class="add">+284</li>
+      <li class="del">−45</li>
+      <li>2 commits</li>
+    </ul>
+  </header>
+
+  <section id="why" data-placeholder>
+    <p class="eyebrow">Why it changed</p>
+    <h2>The guard existed, but nothing called it</h2>
+    <p class="lede">The guard script landed in #44 and passed its tests, but Claude Code only runs a script it has been told about. Until this change, <code>pass-cli item view</code> still ran unchecked.</p>
+    <p>Took me a second read too: a hook is a script Claude Code runs before a tool call, and only its exit code matters. Exit 2 blocks the call. Any other failure, including "file not found", lets the call through.</p>
+    <figure class="diagram">
+      <div class="pair">
+        <div class="before"><p class="label">Before</p>
+          <div class="canvas"><pre class="mermaid">flowchart TD
+  A[Bash call] --> B[runs]</pre></div>
+        </div>
+        <div class="after"><p class="label">After</p>
+          <div class="canvas"><pre class="mermaid">flowchart TD
+  A[Bash or Monitor call] --> G{guard}
+  G -- exit 2 --> X[blocked]
+  G -- exit 0 --> B[runs]</pre></div>
+        </div>
+      </div>
+      <figcaption>The guard goes from code in the repo to a check on every call.</figcaption>
+    </figure>
+  </section>
+
+  <section id="how" data-placeholder>
+    <p class="eyebrow">How it works</p>
+    <h2>One check, with a fallback for when the check itself is missing</h2>
+    <figure class="diagram">
+      <div class="canvas"><pre class="mermaid">flowchart LR
+  C[command] --> R{"guard script starts?"}
+  R -- yes --> M{"prints a secret?"}
+  M -- yes --> X[exit 2: blocked]
+  M -- no --> OK[exit 0: runs]
+  R -- "no: missing" --> F{"names openv, pass-cli or pass:?"}
+  F -- yes --> X
+  F -- no --> OK</pre></div>
+      <figcaption>The fallback looks at the command text only, never the working directory.</figcaption>
+    </figure>
+    <p>Think of it as a doorman with a backup rule. Normally the doorman checks each guest against a list. If the doorman doesn't show up, the door stays open for everyone except people carrying the one kind of bag the list was about.</p>
+  </section>
+
+  <section id="changes">
+    <p class="eyebrow">The changes</p>
+    <h2>Two changes do the work</h2>
+    <div class="changes">
+      <article class="change" id="change-hook" data-placeholder>
+        <h3>Register the guard as a hook</h3>
+        <p class="files">.claude-plugin/marketplace.json · .claude/skills/openv/install/hooks.json</p>
+        <p>Both install paths, the plugin and the symlink installer, register the same command, on the <mark>Bash and Monitor</mark> tools.</p>
+        <div class="hunk">
+          <div class="at">@@ install/hooks.json @@</div>
+<pre><span class="d">-        "matcher": "Bash",</span><span class="a">+        "matcher": "Bash|Monitor",</span><span>         "command": "bash \"{{SKILL_DIR}}/hooks/guard-secrets.sh\" || { … }"</span></pre>
+        </div>
+        <p class="note"><b>Watch for</b><span>Running through <code>bash</code> means a copy that lost its exec bit still works.</span></p>
+      </article>
+      <article class="change" id="change-uninstall" data-placeholder>
+        <h3>Remove hooks before the link</h3>
+        <p class="files">scripts/claude-global-skill.sh</p>
+        <p>Uninstall now edits <code>settings.json</code> first. If that fails, the skill link stays, so the hook never points at a script that's gone.</p>
+        <div class="hunk">
+          <div class="at">@@ uninstall @@</div>
+<pre><span class="d">-    unlink_item "$src" "$dest" "$name:" skill</span><span class="d">-    if [ "$item_ok" = yes ]; then remove_hooks …; fi</span><span class="a">+    if owns_skill "$src" "$dest" &amp;&amp; ! remove_hooks …; then continue; fi</span><span class="a">+    unlink_item "$src" "$dest" "$name:" skill</span></pre>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="tradeoffs" data-placeholder>
+    <p class="eyebrow">Trade-offs</p>
+    <h2>What it doesn't do</h2>
+    <dl class="tradeoffs">
+      <dt>Not a sandbox</dt><dd>A command built at runtime (a variable, <code>eval</code>) gets past any text match. openv's own refusal is the second layer.</dd>
+      <dt>Deferred</dt><dd>Running the installed path end to end, LAR-557. Paths with <code>$</code> in them, LAR-558.</dd>
+    </dl>
+  </section>
+
+  <section id="terms" data-placeholder>
+    <p class="eyebrow">Terms</p>
+    <h2>Words used here</h2>
+    <dl class="terms">
+      <dt>PreToolUse hook</dt><dd>a script Claude Code runs before a tool call, where exit 2 blocks the call.</dd>
+      <dt>Matcher</dt><dd>the pattern naming which tools a hook runs for.</dd>
+    </dl>
+  </section>
+
+  <section id="quiz" aria-labelledby="quiz-title">
+    <div class="quiz-head">
+      <div>
+        <p class="eyebrow">Check yourself</p>
+        <h2 id="quiz-title">Quiz</h2>
+      </div>
+      <p class="score" id="quiz-score" aria-live="polite">0 of 0</p>
+    </div>
+    <div class="meter" aria-hidden="true"><span id="quiz-meter"></span></div>
+    <div id="quiz-list"></div>
+    <div class="summary" id="quiz-summary" hidden>
+      <p id="quiz-summary-text"></p>
+      <ul id="quiz-revisit"></ul>
+    </div>
+    <button type="button" class="reset" id="quiz-reset">Start the quiz over</button>
+  </section>
+</main>
+
+<script type="application/json" id="quiz-data" data-placeholder>
+{
+  "questions": [
+    {
+      "id": "q-missing",
+      "kind": "predict",
+      "prompt": "The guard script has been deleted. Which command still runs?",
+      "options": [
+        { "text": "`pass-cli item view x`", "correct": false, "why": "It names pass-cli, so the fallback blocks it. That's the one kind of command the guard covers." },
+        { "text": "`ls` in a folder named `openv-hooks`", "correct": true, "why": "The fallback reads only the command text. The folder name doesn't count, so `ls` runs." },
+        { "text": "Nothing: every command is blocked", "correct": false, "why": "That was the bug the review found. A blanket block also stops the commands you'd use to repair the install." }
+      ],
+      "section": "how"
+    },
+    {
+      "id": "q-bash",
+      "kind": "why",
+      "prompt": "Why does the hook command start with `bash` instead of running the script directly?",
+      "options": [
+        { "text": "So a copy without its exec bit still runs", "correct": true, "why": "Run directly, a non-executable script exits 126, and the hook would treat that as the guard being broken." },
+        { "text": "Because Claude Code runs hooks under zsh", "correct": false, "why": "The shell Claude Code uses doesn't matter here. The tests pass under both sh and bash." },
+        { "text": "To read the hook input faster", "correct": false, "why": "Speed isn't the reason. The guard's fast path already avoids forking for ordinary commands." }
+      ],
+      "section": "change-hook"
+    },
+    {
+      "id": "q-order",
+      "kind": "apply",
+      "prompt": "`settings.json` has a syntax error and you uninstall openv. What's left afterwards?",
+      "options": [
+        { "text": "The link is gone and the hook stays", "correct": false, "why": "That was the old order: unlink first, then the hook removal failed, leaving a hook with no script." },
+        { "text": "Both are gone", "correct": false, "why": "The installer never edits a settings.json it can't parse." },
+        { "text": "Both stay, and uninstall exits 1", "correct": true, "why": "Hooks go first now. When their removal fails, the link stays too, so the hook still finds its script." }
+      ],
+      "section": "change-uninstall"
+    }
+  ]
+}
+</script>
+
+<script>
+(() => {
+  const data = JSON.parse(document.getElementById('quiz-data').textContent);
+  const questions = data.questions || [];
+  const list = document.getElementById('quiz-list');
+  const KEY = 'explain-diff:' + document.title;
+  const KIND = { recall: 'Recall', predict: 'Predict', why: 'Why', apply: 'Apply', locate: 'Locate' };
+  let answers = {};
+  try { answers = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { answers = {}; }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch (e) { /* per-viewer convenience only */ } };
+
+  // Text from the quiz data is never parsed as HTML: backticks become <code>.
+  const inline = (el, text) => {
+    String(text).split('`').forEach((part, i) => {
+      if (i % 2) { const c = document.createElement('code'); c.textContent = part; el.append(c); }
+      else if (part) el.append(part);
+    });
+    return el;
+  };
+  const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) inline(el, text); return el; };
+  const sectionTitle = (id) => {
+    const s = document.getElementById(id);
+    const h = s && s.querySelector('h2, h3');
+    return h ? h.textContent.trim() : id;
+  };
+
+  function lock(q, fs, chosen) {
+    fs.classList.add('answered');
+    fs.querySelectorAll('input').forEach((input) => { input.disabled = true; input.checked = Number(input.value) === chosen; });
+    const labels = fs.querySelectorAll('label');
+    const right = q.options.findIndex((o) => o.correct);
+    labels[right].classList.add('is-right');
+    if (chosen !== right) labels[chosen].classList.add('is-wrong');
+    const fb = fs.querySelector('.feedback');
+    fb.replaceChildren();
+    const ok = chosen === right;
+    fb.append(make('p', 'verdict ' + (ok ? 'right' : 'wrong'), ok ? 'Right.' : 'Not quite.'));
+    fb.append(make('p', null, q.options[chosen].why));
+    if (!ok) {
+      fb.append(make('p', null, q.options[right].why));
+      const p = make('p'); const a = make('a', null, 'Reread: ' + sectionTitle(q.section)); a.href = '#' + q.section; p.append(a); fb.append(p);
+    }
+    fb.hidden = false;
+  }
+
+  function score() {
+    const done = questions.filter((q) => q.id in answers);
+    const right = done.filter((q) => q.options[answers[q.id]] && q.options[answers[q.id]].correct);
+    document.getElementById('quiz-score').textContent = `${right.length} right · ${done.length} of ${questions.length} answered`;
+    document.getElementById('quiz-meter').style.width = (questions.length ? (100 * done.length) / questions.length : 0) + '%';
+    const summary = document.getElementById('quiz-summary');
+    summary.hidden = done.length !== questions.length || !questions.length;
+    if (summary.hidden) return;
+    const missed = questions.filter((q) => !q.options[answers[q.id]].correct);
+    document.getElementById('quiz-summary-text').textContent = missed.length === 0
+      ? `All ${questions.length} right. You've got this change.`
+      : `${right.length} of ${questions.length} right. These sections are worth another read:`;
+    const ul = document.getElementById('quiz-revisit');
+    ul.replaceChildren();
+    [...new Set(missed.map((q) => q.section))].forEach((id) => {
+      const li = make('li'); const a = make('a', null, sectionTitle(id)); a.href = '#' + id; li.append(a); ul.append(li);
+    });
+  }
+
+  function render() {
+    list.replaceChildren();
+    questions.forEach((q, qi) => {
+      const fs = make('fieldset', 'q'); fs.id = 'quiz-' + q.id;
+      const legend = make('legend');
+      legend.append(make('p', 'kind', `Question ${qi + 1} · ${KIND[q.kind] || q.kind}`));
+      legend.append(make('p', 'prompt', q.prompt));
+      fs.append(legend);
+      if (q.code) { const pre = make('pre'); const code = document.createElement('code'); code.textContent = q.code; pre.append(code); fs.append(pre); }
+      const opts = make('div', 'opts');
+      q.options.forEach((o, oi) => {
+        const label = make('label'); label.htmlFor = `${q.id}-${oi}`;
+        const input = document.createElement('input');
+        input.type = 'radio'; input.name = q.id; input.id = `${q.id}-${oi}`; input.value = String(oi);
+        input.addEventListener('change', () => { answers[q.id] = oi; save(); lock(q, fs, oi); score(); });
+        label.append(input, make('span', null, o.text));
+        opts.append(label);
+      });
+      fs.append(opts);
+      const fb = make('div', 'feedback'); fb.hidden = true; fb.setAttribute('aria-live', 'polite');
+      fs.append(fb);
+      list.append(fs);
+      if (q.id in answers && q.options[answers[q.id]]) lock(q, fs, answers[q.id]);
+    });
+    score();
+  }
+
+  document.getElementById('quiz-reset').addEventListener('click', () => { answers = {}; save(); render(); document.getElementById('quiz').scrollIntoView(); });
+  render();
+})();
+</script>
