@@ -40,13 +40,16 @@ harness to use a tool that isn't there.
 - **`to` is `herdr`:** herdr is a terminal workspace manager that runs agents in panes,
   not a harness. It changes how the prompt is delivered (step 5), not what it says: the
   target agent's kind decides `to`.
-  - Run `herdr agent list`. Use the agent the user named. With exactly one agent, name
-    it and confirm. With several, ask which. With none, stop and ask the user to start
-    one (`herdr agent start <name> --kind <kind> --pane <pane>`). Never start one
-    yourself.
-  - Map its kind, as `herdr agent get <target>` reports it: `claude` -> `claude-code`,
-    `opencode` -> `opencode`, `gemini` -> `gemini`. Any other kind gets no directional
-    notes from step 3, only the state sections.
+  - Run `herdr agent list` (JSON). Only agents started with `herdr agent start` carry a
+    `name`; the rest are targeted by `pane_id` (such as `w1:p4`) and told apart by
+    `terminal_title`. Use the agent the user named. With exactly one agent, name it and
+    confirm. With several, list `pane_id` and `terminal_title` and ask which. With
+    none, stop and ask the user to start one
+    (`herdr agent start <name> --kind <kind> --pane <pane>`). Never start one yourself,
+    and never answer a prompt the agent is blocked on (such as a folder-trust check).
+  - Map its kind, the `agent` field in `herdr agent get <target>`: `claude` ->
+    `claude-code`, `opencode` -> `opencode`, `gemini` -> `gemini`. Any other kind gets
+    no directional notes from step 3, only the state sections.
 
 ### 2. Gather live state from disk (never guess)
 
@@ -160,8 +163,10 @@ Show the block first, then ask once: "Send this to `<agent>`?" Only on a yes:
    herdr agent prompt <agent> "$(cat <file>)" --wait --until working --timeout 15000
    ```
 
-3. Report the outcome in one line. `agent_blocked` means the agent is waiting on its
-   own prompt and nothing was sent; `agent_prompt_stalled` or `timeout` means the
+3. Report the outcome in one line. Success prints the agent with
+   `"agent_status":"working"` and exits 0. A failure prints
+   `{"error":{"code":…}}` and exits 1: `agent_blocked` means the agent is waiting on
+   its own prompt and nothing was sent; `agent_prompt_stalled` or `timeout` means the
    text may have arrived without starting a turn, so check with
    `herdr agent read <agent>` before sending again. Never send twice without looking.
 
