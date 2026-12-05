@@ -167,7 +167,8 @@ test('theme switch: Light / System / Dark, System by default, storage in try/cat
 
 test('title: missing, or carrying an explanation', () => {
   expectProblem(PAGE.replace(/<title>[^<]*<\/title>/, ''), /no <title>/);
-  expectProblem(PAGE.replace(/<title>[^<]*<\/title>/, '<title>PR 52: an explainer</title>'), /carries an explanation/);
+  expectProblem(PAGE.replace(/<title>[^<]*<\/title>/, '<title>PR 52: an explainer</title>'), /carries an explanation; .*hero's answer/);
+  assert.doesNotMatch(problemsOf(PAGE.replace(/<title>[^<]*<\/title>/, '<title>PR 52: an explainer</title>')).join('\n'), /publish/);
 });
 
 test('quiz: one correct option, a why on each, a real section', () => {

@@ -66,7 +66,7 @@ export function check(page) {
 
   const title = html.slice(0, 8192).match(/<title>([^<]*)<\/title>/);
   if (!title || !title[1].trim()) problems.push('no <title> in the first 8KB');
-  else if (/[:|]| [-–—] /.test(title[1])) problems.push(`title "${title[1]}" carries an explanation; name the change, and put the explanation in the publish description`);
+  else if (/[:|]| [-–—] /.test(title[1])) problems.push(`title "${title[1]}" carries an explanation; name the change in two to five words, and put the explanation in the hero's answer`);
   else if (title[1].length > 60) problems.push(`title is ${title[1].length} characters; name it in a few words`);
 
   const mode = (html.match(/<body\b[^>]*\bdata-mode="([^"]*)"/) || [])[1];
