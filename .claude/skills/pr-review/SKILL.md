@@ -44,7 +44,7 @@ git diff main...HEAD
 git log main...HEAD --oneline
 ```
 
-Find the ticket key (`LAR-522`, `COM-1053`) with the bundled script. It trusts the branch name first, then a Linear or Jira link in the PR body, then a bare key only when its prefix already names a review in `~/pr-reviews/<project>/`, so look-alikes such as `UTF-8` never become the key:
+Find the ticket key (`LAR-522`, `COM-1053`) with the bundled script. It trusts an uppercase key that is the branch's whole first segment (`LAR-686/slug`), then a Linear or Jira link in the PR body, and anywhere else only a key whose prefix already names a review in `~/pr-reviews/<project>/`, so look-alikes such as `UTF-8` or `feature/API-2-…` never become the key:
 
 ```bash
 gh pr view <number> --json headRefName,body \

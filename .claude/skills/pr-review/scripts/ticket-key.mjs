@@ -3,10 +3,11 @@
 // /live-code-review. A bare `[A-Z]+-\d+` over a PR body matches look-alikes such as
 // UTF-8 or ISO-8601, so each source is trusted only as far as it can be:
 //
-//   1. Branch name. An uppercase key leading a path segment (`LAR-686/slug`) is
-//      trusted. A lowercase one (`uche/lar-686-slug`, Linear's suggested branch name)
-//      is trusted only when its prefix is known, since `feat/utf-8-support` has the
-//      same shape.
+//   1. Branch name. An uppercase key that is the whole first segment (`LAR-686/slug`,
+//      this repo's `<ticket>/<slug>` convention) is trusted. Anywhere else, including
+//      Linear's lowercase `uche/lar-686-slug`, the prefix must be known, since
+//      `feat/utf-8-support` and `feature/API-2-migration` have the same shape.
+//      `PR-<n>` is never a key: it's the review file's no-ticket form.
 //   2. PR body. A key inside a Linear or Jira link is trusted; a bare key only when its
 //      prefix is known.
 //   3. Nothing trusted: no key. The review file then drops that segment.
@@ -27,6 +28,7 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const KEY = '([A-Za-z][A-Za-z0-9]{1,9})-(\\d+)';
+const FIRST_SEGMENT_KEY = /^([A-Z][A-Z0-9]{1,9})-(\d+)(?=$|\/)/;
 const BRANCH_KEY = new RegExp(`(?:^|/)${KEY}(?=$|[/_.-])`, 'g');
 const LINK_KEY = new RegExp(`(?:linear\\.app/[^/\\s]+/issue|/browse)/${KEY}\\b`, 'g');
 const BARE_KEY = new RegExp(`\\b${KEY}\\b`, 'g');
@@ -50,13 +52,17 @@ export function knownPrefixesFrom(dir) {
 
 export function ticketKey({ branch = '', body = '', knownPrefixes = [] }) {
   const known = new Set(knownPrefixes.map((p) => p.toUpperCase()));
+  known.delete('PR');
   const key = (m) => `${m[1].toUpperCase()}-${m[2]}`;
 
+  const first = FIRST_SEGMENT_KEY.exec(branch);
+  if (first && first[1] !== 'PR') return key(first);
   for (const m of branch.matchAll(BRANCH_KEY)) {
-    const isUpper = m[1] === m[1].toUpperCase() && /[A-Z]/.test(m[1]);
-    if (isUpper || known.has(m[1].toUpperCase())) return key(m);
+    if (known.has(m[1].toUpperCase())) return key(m);
   }
-  for (const m of body.matchAll(LINK_KEY)) return key(m);
+  for (const m of body.matchAll(LINK_KEY)) {
+    if (m[1].toUpperCase() !== 'PR') return key(m);
+  }
   for (const m of body.matchAll(BARE_KEY)) {
     if (known.has(m[1].toUpperCase())) return key(m);
   }

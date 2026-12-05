@@ -10,9 +10,19 @@ import { ticketKey, knownPrefixesFrom } from '../scripts/ticket-key.mjs';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), '../scripts/ticket-key.mjs');
 
-test('an uppercase key leading a branch segment is trusted without a known prefix', () => {
+test('an unknown uppercase key is trusted only as the whole first branch segment', () => {
   assert.equal(ticketKey({ branch: 'LAR-686/triage-own-wip' }), 'LAR-686');
-  assert.equal(ticketKey({ branch: 'feature/COM-1053-donors' }), 'COM-1053');
+  assert.equal(ticketKey({ branch: 'feature/API-2-migration' }), null);
+  assert.equal(ticketKey({ branch: 'API-2-migration' }), null);
+});
+
+test('a key later in the branch is trusted when its prefix is known', () => {
+  assert.equal(ticketKey({ branch: 'feature/COM-1053-donors', knownPrefixes: ['COM'] }), 'COM-1053');
+});
+
+test('PR-<n> is never a ticket key, even leading the branch', () => {
+  assert.equal(ticketKey({ branch: 'PR-12/foo' }), null);
+  assert.equal(ticketKey({ branch: 'main', body: 'Follows PR-12.', knownPrefixes: ['PR'] }), null);
 });
 
 test("Linear's lowercase branch name gives the key, uppercased, when its prefix is known", () => {
