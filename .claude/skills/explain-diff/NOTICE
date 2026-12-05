@@ -1,0 +1,7 @@
+explain-diff
+Upstream: https://github.com/Chris-Graffagnino/explain-diff
+Author: Chris Graffagnino
+License: MIT (see LICENSE)
+Vendored at upstream commit: fec813246040e43108d1c7206b97454ee4c4a201
+
+Files outside `toolkit/` are upstream's, under `LICENSE`. `toolkit/` is part of orchx-maker-toolkit, GPL-3.0.
