@@ -7,6 +7,12 @@
 // Exit 2: usage, or the file can't be read.
 //
 // What it checks, and why:
+//   - <body data-mode> names the mode (summary, teach-me or expert), and no
+//     block marked data-mode-only for another mode is left in the page
+//   - summary: change cards, no quiz. expert: #intent, #delta (table.audit),
+//     #impact, #focus (table.focus: file:line, concern, failure scenario) and
+//     #questions, no quiz. teach-me: everything below. Secrets, placeholders,
+//     the title and script hosts are checked in every mode.
 //   - no data-placeholder left: the template's example content must not ship
 //   - a <title> in the first 8KB that names the page (no "X: explainer")
 //   - the quiz data parses, and every question is fair and answerable: 3-4
@@ -20,6 +26,8 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+const MODES = ['summary', 'teach-me', 'expert'];
+const EXPERT_SECTIONS = ['intent', 'delta', 'impact', 'focus', 'questions'];
 const KINDS = new Set(['recall', 'predict', 'why', 'apply', 'locate']);
 const SCRIPT_HOSTS = ['https://cdnjs.cloudflare.com/', 'https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/', 'https://cdn.tailwindcss.com/', 'https://code.jquery.com/'];
 const SECRETS = [
@@ -40,6 +48,15 @@ const sectionBody = (html, id) => {
   return html.slice(start, end < 0 ? undefined : end);
 };
 
+// The text of each body row (<tr> with <td>s) of the table with this class.
+const tableRows = (html, cls) => {
+  const table = html.match(new RegExp(`<table\\b[^>]*\\bclass="[^"]*\\b${cls}\\b[^"]*"[^>]*>([\\s\\S]*?)</table>`));
+  if (!table) return null;
+  return [...table[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)]
+    .map((tr) => [...tr[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((td) => td[1].replace(/<[^>]*>/g, '').trim()))
+    .filter((cells) => cells.length > 0);
+};
+
 export function check(page) {
   const problems = [];
   // Comments (the template's own instructions among them) aren't page content.
@@ -52,19 +69,49 @@ export function check(page) {
   else if (/[:|]| [-–—] /.test(title[1])) problems.push(`title "${title[1]}" carries an explanation; name the change, and put the explanation in the publish description`);
   else if (title[1].length > 60) problems.push(`title is ${title[1].length} characters; name it in a few words`);
 
+  const mode = (html.match(/<body\b[^>]*\bdata-mode="([^"]*)"/) || [])[1];
+  if (mode === undefined) problems.push(`no data-mode on <body>; set it to one of ${MODES.join(', ')}`);
+  else if (!MODES.includes(mode)) problems.push(`unknown data-mode "${mode}"; use one of ${MODES.join(', ')}`);
+  for (const m of html.matchAll(/<(\w+)\b[^>]*\sdata-mode-only="([^"]*)"[^>]*>/g)) {
+    const only = m[2].trim().split(/\s+/);
+    if (MODES.includes(mode) && !only.includes(mode)) problems.push(`left a ${only.join('/')} block in a ${mode} page: remove the <${m[1]}${(m[0].match(/\sid="([^"]+)"/) || [])[0] ? ` id="${m[0].match(/\sid="([^"]+)"/)[1]}"` : ''}> block`);
+  }
+  const teach = mode === 'teach-me';
+  const expert = mode === 'expert';
+
   const ids = idsOf(html);
   const cards = [...html.matchAll(/<article\b[^>]*>/g)]
     .map((m) => m[0])
     .filter((tag) => /\bclass="[^"]*\bchange\b/.test(tag))
     .map((tag) => (tag.match(/\sid="([^"]+)"/) || [])[1]);
-  if (cards.length === 0) problems.push('no article.change cards: explain the diff by concern, one card each');
+  if (cards.length === 0 && !expert) problems.push('no article.change cards: explain the diff by concern, one card each');
   if (cards.some((id) => !id)) problems.push('a change card has no id, so no question can point at it');
 
   const diagrams = (html.match(/<figure\b[^>]*\bclass="[^"]*\bdiagram\b/g) || []).length;
-  if (diagrams === 0) problems.push('no figure.diagram: the page explains with pictures first');
-  const how = sectionBody(html, 'how');
-  if (!how) problems.push('no section#how');
-  else if (!/\bclass="[^"]*\bdiagram\b/.test(how)) problems.push('section#how has no diagram of the mechanism');
+  if (teach) {
+    if (diagrams === 0) problems.push('no figure.diagram: the page explains with pictures first');
+    const how = sectionBody(html, 'how');
+    if (!how) problems.push('no section#how');
+    else if (!/\bclass="[^"]*\bdiagram\b/.test(how)) problems.push('section#how has no diagram of the mechanism');
+  }
+
+  if (expert) {
+    for (const id of EXPERT_SECTIONS) if (!sectionBody(html, id)) problems.push(`no section#${id}: an expert page has ${EXPERT_SECTIONS.map((x) => '#' + x).join(', ')}`);
+    const delta = sectionBody(html, 'delta');
+    const audit = delta && tableRows(delta, 'audit');
+    if (delta && !audit) problems.push('section#delta has no table.audit of removed behavior');
+    else if (audit && audit.length === 0) problems.push('table.audit has no rows; write one row, or a single "None" row');
+    const focus = sectionBody(html, 'focus');
+    const rows = focus && tableRows(focus, 'focus');
+    if (focus && !rows) problems.push('section#focus has no table.focus (location, concern, failure scenario)');
+    else if (rows && rows.length === 0) problems.push('table.focus has no rows; rank where a reviewer should look first');
+    (rows || []).forEach((cells, i) => {
+      const at = `focus row ${i + 1}`;
+      if (!/\S+:\d+/.test(cells[0] || '')) problems.push(`${at}: location needs file:line`);
+      if (!(cells[1] || '').trim()) problems.push(`${at}: no concern`);
+      if (!(cells[2] || '').trim()) problems.push(`${at}: no failure scenario; name the input that breaks`);
+    });
+  }
 
   for (const m of html.matchAll(/<pre\b[^>]*\bclass="[^"]*\bmermaid\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/g)) {
     if (m[1].includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${m[1].trim().slice(0, 40)})`);
@@ -81,8 +128,9 @@ export function check(page) {
 
   let quiz;
   const raw = html.match(/<script\b[^>]*\bid="quiz-data"[^>]*>([\s\S]*?)<\/script>/);
-  if (!raw) problems.push('no quiz-data script');
-  else {
+  if (raw && MODES.includes(mode) && !teach) problems.push(`a ${mode} page carries a quiz: remove the quiz section and its quiz-data`);
+  else if (!raw && teach) problems.push('no quiz-data script');
+  else if (raw && teach) {
     try { quiz = JSON.parse(raw[1]); } catch (e) { problems.push(`quiz-data isn't valid JSON: ${e.message}`); }
   }
   const qs = (quiz && Array.isArray(quiz.questions)) ? quiz.questions : null;

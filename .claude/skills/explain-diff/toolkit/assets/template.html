@@ -6,8 +6,18 @@
   a real change so the template renders as a working page; none of it may
   survive into a finished page. scripts/check-page.mjs enforces that.
 
+  One template carries all three modes. A block marked data-mode-only="x"
+  (or a space-separated list) belongs to those modes only: delete every
+  block that isn't for your mode, set <body data-mode> to it, and the
+  checker refuses a page that still holds another mode's block. Nav links
+  follow the same attribute. The theme switch and its script stay in every
+  mode; they're not placeholders.
+
   Slots, top to bottom:
     header.hero        the change's name, the one-sentence answer, meta chips
+    expert only:       #intent, #delta (table.audit), #impact, #focus
+                       (table.focus: location, concern, failure scenario),
+                       #questions
     section#why        why it changed: the problem before, with evidence,
                        and a before/after diagram
     section#how        how it works now: one diagram of the mechanism
@@ -27,6 +37,7 @@
    links. Change cards read like annotated diff hunks; the quiz closes the
    page as a checklist you work down. */
 :root {
+  color-scheme: light;
   --paper: #f6f7f9;
   --surface: #ffffff;
   --ink: #18202c;
@@ -43,6 +54,11 @@
   --del-fg: #9d2222;
   --good: #1b7341;
   --bad: #b02a1e;
+}
+/* Typography scale: not theme-dependent, so it has no dark counterpart. The
+   block above is the one the dark blocks below must mirror token for token
+   (the checker's test compares them). */
+:root {
   --font-display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
   --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -52,22 +68,50 @@
   --step-2: 1.5rem;
   --step-3: 2.125rem;
 }
+/* Dark follows the OS unless the switch says otherwise. The two dark blocks
+   below must stay identical: one serves "System", one serves "Dark". Near
+   black surfaces, not #000; ink and muted keep 4.5:1 on all three surfaces. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #0f131a; --surface: #161c26; --ink: #e5eaf2; --muted: #9aa5b7; --rule: #283141;
-    --accent: #8fa5ff; --accent-ink: #0c1120; --accent-soft: #1c2541; --mark: #5c4d12;
-    --code-bg: #1b2230; --add-bg: #13301e; --add-fg: #82d79e; --del-bg: #381717; --del-fg: #f29b9b;
-    --good: #72d59c; --bad: #ff8e84;
     color-scheme: dark;
+    --paper: #0d1117;
+    --surface: #161b22;
+    --ink: #e6edf3;
+    --muted: #9ba7b4;
+    --rule: #30363d;
+    --accent: #8fa5ff;
+    --accent-ink: #0c1120;
+    --accent-soft: #1c2541;
+    --mark: #5c4d12;
+    --code-bg: #1f252d;
+    --add-bg: #12301d;
+    --add-fg: #82d79e;
+    --del-bg: #381717;
+    --del-fg: #f29b9b;
+    --good: #72d59c;
+    --bad: #ff8e84;
   }
 }
-:root[data-theme="dark"] {
-  --paper: #0f131a; --surface: #161c26; --ink: #e5eaf2; --muted: #9aa5b7; --rule: #283141;
-  --accent: #8fa5ff; --accent-ink: #0c1120; --accent-soft: #1c2541; --mark: #5c4d12;
-  --code-bg: #1b2230; --add-bg: #13301e; --add-fg: #82d79e; --del-bg: #381717; --del-fg: #f29b9b;
-  --good: #72d59c; --bad: #ff8e84;
+html[data-theme="dark"] {
   color-scheme: dark;
+  --paper: #0d1117;
+  --surface: #161b22;
+  --ink: #e6edf3;
+  --muted: #9ba7b4;
+  --rule: #30363d;
+  --accent: #8fa5ff;
+  --accent-ink: #0c1120;
+  --accent-soft: #1c2541;
+  --mark: #5c4d12;
+  --code-bg: #1f252d;
+  --add-bg: #12301d;
+  --add-fg: #82d79e;
+  --del-bg: #381717;
+  --del-fg: #f29b9b;
+  --good: #72d59c;
+  --bad: #ff8e84;
 }
+html[data-theme="light"] { color-scheme: light; }
 
 body {
   background: var(--paper);
@@ -103,9 +147,14 @@ nav.toc {
   padding-block: 0.6rem;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
-  overflow-x: auto;
 }
-nav.toc ol { list-style: none; margin: 0 auto; padding: 0; display: flex; gap: 0.4rem 1.1rem; max-width: 46rem; white-space: nowrap; }
+nav.toc .bar { max-width: 46rem; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; gap: 0.4rem 1.1rem; white-space: nowrap; overflow-x: auto; min-width: 0; }
+.theme { display: flex; flex: none; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+.theme button { font: 500 var(--step--1) var(--font-mono); color: var(--muted); background: transparent; border: 0; padding: 0.25rem 0.6rem; cursor: pointer; }
+.theme button + button { border-left: 1px solid var(--rule); }
+.theme button:hover { color: var(--ink); }
+.theme button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 nav.toc a { font: 500 var(--step--1) var(--font-mono); color: var(--muted); text-decoration: none; }
 nav.toc a:hover { color: var(--accent); }
 
@@ -140,6 +189,15 @@ article.change .files { font: var(--step--1) var(--font-mono); color: var(--mute
 .hunk .d { background: var(--del-bg); color: var(--del-fg); }
 .note { display: grid; grid-template-columns: auto 1fr; gap: 0.6rem; align-items: baseline; font-size: var(--step--1); }
 .note > b { font: 500 var(--step--1) var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+
+/* Expert tables: the delta audit and the review-focus map */
+.tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+table.audit, table.focus { width: 100%; border-collapse: collapse; font-size: var(--step--1); }
+table.audit th, table.focus th { text-align: left; font: 500 var(--step--1) var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+table.audit th, table.audit td, table.focus th, table.focus td { padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+table.audit tr:last-child td, table.focus tr:last-child td { border-bottom: 0; }
+table.focus td.loc { font: var(--step--1) var(--font-mono); white-space: nowrap; }
+ul.impact, ol.open { margin: 0; padding-left: 1.25rem; display: grid; gap: 0.4rem; max-width: 68ch; }
 
 /* Trade-offs and terms */
 dl.terms, dl.tradeoffs { display: grid; grid-template-columns: minmax(8rem, max-content) 1fr; gap: 0.6rem 1.25rem; margin: 0; }
@@ -176,16 +234,49 @@ button.reset:hover { border-color: var(--accent); }
 html { scroll-behavior: smooth; }
 </style>
 
+<body data-mode="teach-me">
 <nav class="toc" aria-label="Sections">
+  <div class="bar">
   <ol>
-    <li><a href="#why">Why</a></li>
-    <li><a href="#how">How it works</a></li>
+    <li data-mode-only="expert"><a href="#intent">Intent</a></li>
+    <li data-mode-only="expert"><a href="#delta">Delta</a></li>
+    <li data-mode-only="expert"><a href="#impact">Impact</a></li>
+    <li data-mode-only="expert"><a href="#focus">Focus</a></li>
+    <li data-mode-only="expert"><a href="#questions">Questions</a></li>
+    <li data-mode-only="teach-me"><a href="#why">Why</a></li>
+    <li data-mode-only="teach-me"><a href="#how">How it works</a></li>
     <li><a href="#changes">Changes</a></li>
-    <li><a href="#tradeoffs">Trade-offs</a></li>
-    <li><a href="#terms">Terms</a></li>
-    <li><a href="#quiz">Quiz</a></li>
+    <li data-mode-only="teach-me summary"><a href="#tradeoffs">Trade-offs</a></li>
+    <li data-mode-only="teach-me"><a href="#terms">Terms</a></li>
+    <li data-mode-only="teach-me"><a href="#quiz">Quiz</a></li>
   </ol>
+  <div class="theme" role="group" aria-label="Theme">
+    <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+    <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+    <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+  </div>
+  </div>
 </nav>
+<script>
+// Theme: Light / System / Dark, System by default. localStorage throws in
+// the /browse sandbox (opaque origin), so locally the page starts on System.
+(() => {
+  const KEY = 'explain-diff:theme';
+  const buttons = document.querySelectorAll('[data-theme-choice]');
+  const apply = (choice) => {
+    if (choice === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', choice);
+    buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeChoice === choice)));
+  };
+  let saved = 'system';
+  try { saved = localStorage.getItem('explain-diff:theme') || 'system'; } catch (e) { saved = 'system'; }
+  apply(['light', 'system', 'dark'].includes(saved) ? saved : 'system');
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    apply(b.dataset.themeChoice);
+    try { localStorage.setItem(KEY, b.dataset.themeChoice); } catch (e) { /* not saved here */ }
+  }));
+})();
+</script>
 
 <main class="page">
   <header class="hero" data-placeholder>
@@ -201,7 +292,69 @@ html { scroll-behavior: smooth; }
     </ul>
   </header>
 
-  <section id="why" data-placeholder>
+  <section id="intent" data-mode-only="expert" data-placeholder>
+    <p class="eyebrow">Intent and approach</p>
+    <h2>Make the existing guard run on every Bash and Monitor call</h2>
+    <p class="lede">The guard script shipped in #44 but nothing registered it. This change wires it in through both install paths and makes uninstall remove the hook before the script it points at.</p>
+    <p>Approach: one hook command, run through <code>bash</code>, registered on <code>Bash|Monitor</code>. Rejected: a wrapper that checks the working directory, because the fallback must depend on the command text alone.</p>
+  </section>
+
+  <section id="delta" data-mode-only="expert" data-placeholder>
+    <p class="eyebrow">Delta semantics</p>
+    <h2>What stopped being true, and what covers it</h2>
+    <div class="tablewrap">
+      <table class="audit">
+        <thead><tr><th>Removed behavior</th><th>Now</th><th>Covered by</th></tr></thead>
+        <tbody>
+          <tr><td>Hook matched <code>Bash</code> only</td><td>Matches <code>Bash|Monitor</code></td><td>hooks.json selftest</td></tr>
+          <tr><td>Uninstall unlinked the skill, then removed hooks</td><td>Hooks first; a failure keeps the link</td><td>claude_global_skill selftest</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="impact" data-mode-only="expert" data-placeholder>
+    <p class="eyebrow">Cross-file impact</p>
+    <h2>Two install paths now share one hook command</h2>
+    <figure class="diagram">
+      <div class="canvas"><pre class="mermaid">flowchart LR
+  P[marketplace.json] --> H[hook command]
+  I[install/hooks.json] --> H
+  H --> G[hooks/guard-secrets.sh]
+  U[claude-global-skill.sh uninstall] -. removes .-> I</pre></div>
+      <figcaption>Anything that edits the hook command now has to edit it in both files.</figcaption>
+    </figure>
+    <ul class="impact">
+      <li><code>scripts/marketplace.test.cjs</code> reads the plugin entry, so it covers the plugin path only.</li>
+      <li><code>claude_skill_hooks.cjs</code> now sees <code>Bash|Monitor</code> in settings.json; an old <code>Bash</code> entry is not migrated.</li>
+    </ul>
+  </section>
+
+  <section id="focus" data-mode-only="expert" data-placeholder>
+    <p class="eyebrow">Review focus</p>
+    <h2>Where to look first, ranked</h2>
+    <div class="tablewrap">
+      <table class="focus">
+        <thead><tr><th>Location</th><th>Concern</th><th>Failure scenario</th></tr></thead>
+        <tbody>
+          <tr><td class="loc"><code>hooks/guard-secrets.sh:41</code></td><td>The fallback matches command text with a regex.</td><td>A command that builds <code>pass-cli</code> from a variable passes the fallback.</td></tr>
+          <tr><td class="loc"><code>scripts/claude-global-skill.sh:212</code></td><td>Uninstall continues past a skill it doesn't own.</td><td>A real directory named like a skill loses its hook while the directory stays.</td></tr>
+          <tr><td class="loc"><code>install/hooks.json:9</code></td><td>The matcher change isn't migrated for existing installs.</td><td>A user who installed before this change keeps the Bash-only hook until they reinstall.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="questions" data-mode-only="expert" data-placeholder>
+    <p class="eyebrow">Open questions</p>
+    <h2>What the diff doesn't settle</h2>
+    <ol class="open">
+      <li>Should uninstall also strip the old Bash-only entry, or is a reinstall the supported path?</li>
+      <li>Is a blocked Monitor call surfaced to the user the same way a blocked Bash call is?</li>
+    </ol>
+  </section>
+
+  <section id="why" data-mode-only="teach-me" data-placeholder>
     <p class="eyebrow">Why it changed</p>
     <h2>The guard existed, but nothing called it</h2>
     <p class="lede">The guard script landed in #44 and passed its tests, but Claude Code only runs a script it has been told about. Until this change, <code>pass-cli item view</code> still ran unchecked.</p>
@@ -223,7 +376,7 @@ html { scroll-behavior: smooth; }
     </figure>
   </section>
 
-  <section id="how" data-placeholder>
+  <section id="how" data-mode-only="teach-me" data-placeholder>
     <p class="eyebrow">How it works</p>
     <h2>One check, with a fallback for when the check itself is missing</h2>
     <figure class="diagram">
@@ -266,7 +419,7 @@ html { scroll-behavior: smooth; }
     </div>
   </section>
 
-  <section id="tradeoffs" data-placeholder>
+  <section id="tradeoffs" data-mode-only="teach-me summary" data-placeholder>
     <p class="eyebrow">Trade-offs</p>
     <h2>What it doesn't do</h2>
     <dl class="tradeoffs">
@@ -275,7 +428,7 @@ html { scroll-behavior: smooth; }
     </dl>
   </section>
 
-  <section id="terms" data-placeholder>
+  <section id="terms" data-mode-only="teach-me" data-placeholder>
     <p class="eyebrow">Terms</p>
     <h2>Words used here</h2>
     <dl class="terms">
@@ -284,7 +437,7 @@ html { scroll-behavior: smooth; }
     </dl>
   </section>
 
-  <section id="quiz" aria-labelledby="quiz-title">
+  <section id="quiz" data-mode-only="teach-me" aria-labelledby="quiz-title">
     <div class="quiz-head">
       <div>
         <p class="eyebrow">Check yourself</p>
@@ -302,7 +455,7 @@ html { scroll-behavior: smooth; }
   </section>
 </main>
 
-<script type="application/json" id="quiz-data" data-placeholder>
+<script type="application/json" id="quiz-data" data-mode-only="teach-me" data-placeholder>
 {
   "questions": [
     {
@@ -342,7 +495,7 @@ html { scroll-behavior: smooth; }
 }
 </script>
 
-<script>
+<script data-mode-only="teach-me">
 (() => {
   const data = JSON.parse(document.getElementById('quiz-data').textContent);
   const questions = data.questions || [];
@@ -437,3 +590,4 @@ html { scroll-behavior: smooth; }
   render();
 })();
 </script>
+</body>

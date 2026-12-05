@@ -11,13 +11,41 @@ import { check } from '../scripts/check-page.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = readFileSync(path.join(SKILL, 'assets', 'template.html'), 'utf8');
-// The template with its example content accepted as real: a finished page.
-const PAGE = TEMPLATE.replace(/ data-placeholder/g, '');
 
-const quizOf = (html) => JSON.parse(html.match(/id="quiz-data">([\s\S]*?)<\/script>/)[1]);
+// Remove every element whose data-mode-only list leaves out `mode`, the way
+// the filler does by hand: count same-name tags to find the matching close.
+function dropOtherModes(html, mode) {
+  const open = /<(\w+)\b[^>]*\sdata-mode-only="([^"]*)"[^>]*>/g;
+  let out = html;
+  for (let m, from = 0; (m = (open.lastIndex = from, open.exec(out)));) {
+    if (m[2].split(/\s+/).includes(mode)) { from = m.index + m[0].length; continue; }
+    const tag = new RegExp(`<(/?)${m[1]}\\b`, 'g');
+    tag.lastIndex = m.index + m[0].length;
+    let depth = 1, t, end = out.length;
+    while (depth && (t = tag.exec(out))) { depth += t[1] ? -1 : 1; end = out.indexOf('>', t.index) + 1; }
+    out = out.slice(0, m.index) + out.slice(end);
+    from = m.index;
+  }
+  return out;
+}
+const MODES = ['summary', 'teach-me', 'expert'];
+// The template for one mode. By default also with its example content
+// accepted as real: a finished page. `placeholders` keeps the markers;
+// `otherBlocks` keeps blocks that belong to other modes.
+const build = (mode, { placeholders = false, otherBlocks = false } = {}) => {
+  let h = otherBlocks ? TEMPLATE : dropOtherModes(TEMPLATE, mode);
+  if (!placeholders) h = h.replace(/ data-placeholder/g, '');
+  return h.replace(/(<body\b[^>]*\bdata-mode=")[^"]*"/, `$1${mode}"`);
+};
+const PAGE = build('teach-me');
+const EXPERT = build('expert');
+const inSection = (html, id, edit) => html.replace(
+  new RegExp(`(<section\\b[^>]*\\bid="${id}"[\\s\\S]*?)(</section>)`), (_, a, b) => edit(a) + b);
+
+const quizOf = (html) => JSON.parse(html.match(/id="quiz-data"[^>]*>([\s\S]*?)<\/script>/)[1]);
 const withQuiz = (html, edit) => {
   const q = quizOf(html); edit(q);
-  return html.replace(/(id="quiz-data">)[\s\S]*?(<\/script>)/, (_, a, b) => `${a}\n${JSON.stringify(q, null, 2)}\n${b}`);
+  return html.replace(/(id="quiz-data"[^>]*>)[\s\S]*?(<\/script>)/, (_, a, b) => `${a}\n${JSON.stringify(q, null, 2)}\n${b}`);
 };
 const problemsOf = (html) => check(html).problems;
 const expectProblem = (html, re) => {
@@ -26,13 +54,89 @@ const expectProblem = (html, re) => {
 };
 
 test('the template itself is refused, and only for its placeholders', () => {
-  const p = problemsOf(TEMPLATE);
-  assert.deepStrictEqual(p, [p.find((x) => /data-placeholder/.test(x))]);
+  for (const mode of MODES) {
+    const p = problemsOf(build(mode, { placeholders: true }));
+    assert.deepStrictEqual(p, [p.find((x) => /data-placeholder/.test(x))], mode);
+  }
 });
 
-test('a finished page passes', () => {
-  assert.deepStrictEqual(problemsOf(PAGE), []);
+test('a finished page passes, in every mode', () => {
+  for (const mode of MODES) assert.deepStrictEqual(problemsOf(build(mode)), [], mode);
   assert.deepStrictEqual(check(PAGE).counts, { questions: 3, changes: 2, diagrams: 2 });
+  assert.deepStrictEqual(check(build('summary')).counts, { questions: 0, changes: 2, diagrams: 0 });
+  assert.deepStrictEqual(check(EXPERT).counts, { questions: 0, changes: 2, diagrams: 1 });
+});
+
+test('mode: missing, unknown, or a block left from another mode', () => {
+  expectProblem(PAGE.replace(/ data-mode="[^"]*"/, ''), /no data-mode/);
+  expectProblem(PAGE.replace(/data-mode="[^"]*"/, 'data-mode="novice"'), /unknown data-mode "novice"/);
+  for (const mode of MODES) expectProblem(build(mode, { otherBlocks: true }), new RegExp(`left a \\S+ block in a ${mode} page`));
+});
+
+test('summary: change cards required, no quiz', () => {
+  const S = build('summary');
+  expectProblem(S.replace(/<article\b/g, '<div').replace(/<\/article>/g, '</div>'), /no article\.change cards/);
+  expectProblem(S.replace('</main>', '</main><script type="application/json" id="quiz-data">{"questions":[]}</script>'), /summary page carries a quiz/);
+});
+
+test('expert: the five sections, a focus row with file:line, an audit row', () => {
+  for (const id of ['intent', 'delta', 'impact', 'focus', 'questions']) {
+    expectProblem(EXPERT.replace(new RegExp(`<section id="${id}"`), '<section id="x-gone"'), new RegExp(`no section#${id}`));
+  }
+  expectProblem(inSection(EXPERT, 'delta', (s) => s.replace(/<table class="audit">[\s\S]*?<\/table>/, '')), /section#delta has no table\.audit/);
+  expectProblem(inSection(EXPERT, 'focus', (s) => s.replace(/<tbody>[\s\S]*?<\/tbody>/, '<tbody></tbody>')), /table\.focus has no rows/);
+  expectProblem(inSection(EXPERT, 'focus', (s) => s.replace(/<td class="loc">[^<]*<code>[^<]*<\/code>/, '<td class="loc"><code>guard-secrets.sh</code>')), /focus row 1: location needs file:line/);
+  expectProblem(inSection(EXPERT, 'focus', (s) => s.replace(/(<tr>\s*<td[^>]*>[\s\S]*?<\/td>\s*<td[^>]*>)[\s\S]*?(<\/td>)/, '$1 $2')), /focus row 1: .*concern/);
+  expectProblem(inSection(EXPERT, 'focus', (s) => s.replace(/(<tr>(?:\s*<td[^>]*>[\s\S]*?<\/td>){2}\s*<td[^>]*>)[\s\S]*?(<\/td>)/, '$1$2')), /focus row 1: .*failure scenario/);
+});
+
+test('expert: a single None audit row is accepted, an empty table is not', () => {
+  const none = inSection(EXPERT, 'delta', (s) => s.replace(/(<table class="audit">[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/, '$1<tr><td>None</td><td></td><td></td></tr>$2'));
+  assert.deepStrictEqual(problemsOf(none), []);
+  expectProblem(inSection(EXPERT, 'delta', (s) => s.replace(/(<table class="audit">[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/, '$1$2')), /table\.audit has no rows/);
+});
+
+test('expert: a quiz is refused', () => {
+  expectProblem(EXPERT.replace('</main>', '</main><script type="application/json" id="quiz-data">{"questions":[]}</script>'), /expert page carries a quiz/);
+});
+
+// Light/dark: parse the token blocks out of the template's own CSS.
+const tokensIn = (css) => new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+const hexOf = (css) => Object.fromEntries([...css.matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]));
+const lightCss = TEMPLATE.match(/:root\s*\{([^}]*)\}/)[1];
+const darkMedia = TEMPLATE.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}/)[1];
+const darkForced = TEMPLATE.match(/html\[data-theme="dark"\]\s*\{([^}]*)\}/)[1];
+
+test('every light token has a dark counterpart', () => {
+  const light = tokensIn(lightCss);
+  assert.ok(light.size > 10);
+  assert.deepStrictEqual([...tokensIn(darkMedia)].sort(), [...light].sort());
+  assert.deepStrictEqual([...tokensIn(darkForced)].sort(), [...light].sort());
+  assert.deepStrictEqual(hexOf(darkMedia), hexOf(darkForced), 'the two dark blocks must match');
+  assert.match(TEMPLATE, /html\[data-theme="light"\]/);
+});
+
+test('ink and muted text keep 4.5:1 on every surface, light and dark', () => {
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  for (const [name, css] of [['light', lightCss], ['dark', darkMedia]]) {
+    const t = hexOf(css);
+    for (const fg of ['--ink', '--muted']) for (const bg of ['--paper', '--surface', '--code-bg']) {
+      assert.ok(ratio(t[fg], t[bg]) >= 4.5, `${name} ${fg} on ${bg}: ${ratio(t[fg], t[bg]).toFixed(2)}`);
+    }
+  }
+});
+
+test('theme switch: Light / System / Dark, System by default, storage in try/catch', () => {
+  const labels = [...TEMPLATE.matchAll(/<button\b[^>]*\bdata-theme-choice="(\w+)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[1], m[2]]);
+  assert.deepStrictEqual(labels, [['light', 'Light'], ['system', 'System'], ['dark', 'Dark']]);
+  assert.match(TEMPLATE, /data-theme-choice="system"[^>]*aria-pressed="true"/);
+  assert.match(TEMPLATE, /try \{[^}]*localStorage\.getItem\('explain-diff:theme'\)[^}]*\} catch/);
+  assert.match(TEMPLATE, /try \{[^}]*localStorage\.setItem\(KEY[^}]*\} catch/);
 });
 
 test('title: missing, or carrying an explanation', () => {
@@ -64,7 +168,7 @@ test('quiz: every change card is tested', () => {
 });
 
 test('quiz: broken JSON is reported, not thrown', () => {
-  expectProblem(PAGE.replace(/(id="quiz-data">)/, '$1{'), /isn't valid JSON/);
+  expectProblem(PAGE.replace(/(id="quiz-data"[^>]*>)/, '$1{'), /isn't valid JSON/);
 });
 
 test('visual: a diagram, and one in #how', () => {
@@ -92,7 +196,7 @@ test('the CLI exits 0 on a finished page, 1 with problems, 2 on bad usage', () =
   const dir = mkdtempSync(path.join(tmpdir(), 'explain-diff-'));
   try {
     const good = path.join(dir, 'good.html'); writeFileSync(good, PAGE);
-    const bad = path.join(dir, 'bad.html'); writeFileSync(bad, TEMPLATE);
+    const bad = path.join(dir, 'bad.html'); writeFileSync(bad, build('teach-me', { placeholders: true }));
     const run = (...a) => spawnSync(process.execPath, [path.join(SKILL, 'scripts', 'check-page.mjs'), ...a], { encoding: 'utf8' });
     const ok = run(good);
     assert.strictEqual(ok.status, 0, ok.stdout + ok.stderr);
