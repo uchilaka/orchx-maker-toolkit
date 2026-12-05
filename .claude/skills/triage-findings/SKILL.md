@@ -107,7 +107,7 @@ Then for each VALID finding that 4b didn't hold, one at a time. When one finding
 
 Put everything that still needs a decision to the user in one message, grouped by category, each finding with its stoplight emoji and review-triage's recommendation and reason:
 
-- **Teammate mode**: every finding, with the 4a verdict and its code quote for fix-now ones, and the exact validation command that approving a fix would run on the user's machine (it comes from the teammate's branch). If the PR's diff changes the file that command came from (`CLAUDE.md`, `mise.toml`, `package.json`, a `Makefile`), say so on its own line above the command, naming the file: approving a fix runs what the teammate wrote there.
+- **Teammate mode**: every finding, with the 4a verdict and its code quote for fix-now ones, and the exact validation command that approving a fix would run on the user's machine (it comes from the teammate's branch). Trace the command to every file that names or defines it: `CLAUDE.md` may name `mise run test` while `mise.toml` defines it, and that task may call a `package.json` script. If the PR's diff changes any file in that chain, say so on its own line above the command, naming each changed file: approving a fix runs what the teammate wrote there.
 - **Own-WIP mode**: defer and dismiss recommendations, findings held in 4b or 4c (security first), OUT-OF-SCOPE findings, questions, and a one-line summary of what was committed, ALREADY-FIXED, INVALID and `needs attention`, with SHAs.
 - **Both**: if anything may be deferred and the Linear team isn't obvious from project memory or `~/CLAUDE.md`, ask for it here.
 
