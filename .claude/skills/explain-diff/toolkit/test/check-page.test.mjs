@@ -103,17 +103,43 @@ test('expert: a quiz is refused', () => {
 // Light/dark: parse the token blocks out of the template's own CSS.
 const tokensIn = (css) => new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
 const hexOf = (css) => Object.fromEntries([...css.matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]));
+const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color-mix)\(/i;
+const darkMediaOf = (t) => t.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}/)[1];
+const darkForcedOf = (t) => t.match(/html\[data-theme="dark"\]\s*\{([^}]*)\}/)[1];
+// Every plain :root block: the colour tokens must be mirrored in both dark
+// blocks, and a block of non-colour tokens (the fonts) must hold no colour.
+function themeProblems(t) {
+  const out = [];
+  const blocks = [...t.matchAll(/:root\s*\{([^}]*)\}/g)].map((m) => m[1]);
+  const decls = blocks.flatMap((b) => [...b.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
+  const light = new Set(decls.filter(([, v]) => COLOUR.test(v)).map(([n]) => n));
+  for (const b of blocks) {
+    if (/--font-/.test(b) && COLOUR.test(b)) out.push('a colour value sits in the typography :root block');
+  }
+  for (const [name, dark] of [['media', darkMediaOf(t)], ['forced', darkForcedOf(t)]]) {
+    const names = tokensIn(dark);
+    for (const n of light) if (!names.has(n)) out.push(`${n} has no dark value in the ${name} block`);
+    for (const n of names) if (!light.has(n)) out.push(`${n} is dark-only in the ${name} block`);
+  }
+  return out;
+}
 const lightCss = TEMPLATE.match(/:root\s*\{([^}]*)\}/)[1];
-const darkMedia = TEMPLATE.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}/)[1];
-const darkForced = TEMPLATE.match(/html\[data-theme="dark"\]\s*\{([^}]*)\}/)[1];
+const darkMedia = darkMediaOf(TEMPLATE);
+const darkForced = darkForcedOf(TEMPLATE);
 
 test('every light token has a dark counterpart', () => {
-  const light = tokensIn(lightCss);
-  assert.ok(light.size > 10);
-  assert.deepStrictEqual([...tokensIn(darkMedia)].sort(), [...light].sort());
-  assert.deepStrictEqual([...tokensIn(darkForced)].sort(), [...light].sort());
+  assert.deepStrictEqual(themeProblems(TEMPLATE), []);
+  assert.ok(tokensIn(lightCss).size > 10);
   assert.deepStrictEqual(hexOf(darkMedia), hexOf(darkForced), 'the two dark blocks must match');
   assert.match(TEMPLATE, /html\[data-theme="light"\]/);
+});
+
+test('a colour token added to the fonts :root block is caught', () => {
+  const mutated = TEMPLATE.replace('--font-display:', '--tint: #ff00ff;\n  --font-display:');
+  assert.notStrictEqual(mutated, TEMPLATE);
+  const p = themeProblems(mutated);
+  assert.ok(p.some((x) => /--tint has no dark value/.test(x)), p.join('\n') || '(none)');
+  assert.ok(p.some((x) => /colour value sits in the typography/.test(x)), p.join('\n') || '(none)');
 });
 
 test('ink and muted text keep 4.5:1 on every surface, light and dark', () => {
