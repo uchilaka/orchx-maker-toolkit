@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`/triage-findings` own-WIP mode** is chosen from git's commit author, so a `Co-Authored-By: Claude` trailer no longer turns your own PR into teammate mode. In teammate mode, the batch now says when the PR changed the file its validation command comes from. `/pr-review` takes the ticket key from the branch name before the PR body. ([LAR-686](https://linear.app/larcity-and-affiliates/issue/LAR-686))
+
 ### Added
 - **`/triage-findings`:** the shared last step of `/pr-review` and `/live-code-review`. The `review-triage` agent recommends fix now, defer or dismiss for each finding in a saved `~/pr-reviews` doc. On your own work in progress, verified fix-now findings are applied, validated and committed one per fix, with `Fixed in <sha>` written back for `/pr-ship-check`; fixes that change a public interface or schema, or that can't be validated, are held for one batch decision. On anyone else's PR you decide everything in that batch first. It never pushes or posts, and ships the `review-triage` agent in its `agents/` folder. ([#48](https://github.com/uchilaka/orchx-maker-toolkit/pull/48))
 
