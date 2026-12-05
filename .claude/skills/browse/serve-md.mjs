@@ -905,10 +905,17 @@ export async function main(args = process.argv.slice(2)) {
   const baseDir = isDir ? targetPath : resolve(targetPath, "..");
   const singleFile = isDir ? null : targetPath;
 
-  function send(res, status, html) {
-    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" });
+  function send(res, status, html, extraHeaders = {}) {
+    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", ...extraHeaders });
     res.end(html);
   }
+
+  // Served .html is arbitrary page content (e.g. an explainer with inline quiz
+  // script), not something this server rendered. The CSP sandbox gives it an
+  // opaque origin: its scripts run, but cannot fetch or read the other files
+  // this server serves, nor call its endpoints as same-origin.
+  const HTML_SANDBOX = { "Content-Security-Policy": "sandbox allow-scripts" };
+  const isHtmlFile = (p) => /\.html?$/.test(p);
 
   // Against DNS rebinding: a page on evil.example can re-resolve its own name to
   // 127.0.0.1 and then read this port as same-origin, but its requests still
@@ -955,7 +962,7 @@ export async function main(args = process.argv.slice(2)) {
         const content = await readFile(singleFile, "utf-8");
         // Serve HTML files as-is (they have their own styling/scripts)
         if (extname(singleFile) === ".html" || extname(singleFile) === ".htm") {
-          return send(res, 200, content);
+          return send(res, 200, content, HTML_SANDBOX);
         }
         const crumbs = [{ label: basename(dirname(singleFile)) }, { label: basename(singleFile) }];
         return send(res, 200, docPage(basename(singleFile), content, crumbs));
@@ -977,6 +984,10 @@ export async function main(args = process.argv.slice(2)) {
         if (fileStat && fileStat.isFile() && filePath.endsWith(".md")) {
           const md = await readFile(filePath, "utf-8");
           return send(res, 200, docPage(basename(filePath), md, dirCrumbs(rel, baseDir)));
+        }
+
+        if (fileStat && fileStat.isFile() && isHtmlFile(filePath)) {
+          return send(res, 200, await readFile(filePath, "utf-8"), HTML_SANDBOX);
         }
 
         // Subdirectory → render sub-index; links resolve under its own path
