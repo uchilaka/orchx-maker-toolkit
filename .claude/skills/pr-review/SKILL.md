@@ -44,7 +44,7 @@ git diff main...HEAD
 git log main...HEAD --oneline
 ```
 
-Extract the ticket key from the branch name or PR body: any Jira- or Linear-style key matching `[A-Z]+-\d+`, such as `LAR-522`.
+Extract the ticket key, a Jira- or Linear-style key matching `[A-Z]+-\d+` such as `LAR-522`, from the branch name first. Only when the branch has none, take the first match in the PR body; the body can hold look-alikes such as `UTF-8`.
 
 ### Step 3: Security check
 
