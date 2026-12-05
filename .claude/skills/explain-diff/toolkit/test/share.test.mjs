@@ -3,7 +3,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,6 +62,16 @@ describe("CLI", () => {
   test("path prints the page path and creates its folder", () => {
     const state = tmp();
     const r = run(["path", "--owner", "o", "--repo", "r", "--key", "k"], { EXPLAIN_DIFF_STATE_DIR: state });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), join(state, "pages", "o", "r", "k.html"));
+    assert.ok(existsSync(join(state, "pages", "o", "r")));
+  });
+  test("path works when run through a symlinked skill dir (the global install)", () => {
+    const skillDir = join(dirname(SHARE), "..", "..");
+    const link = join(tmp(), "explain-diff");
+    symlinkSync(skillDir, link);
+    const state = tmp();
+    const r = spawnSync(process.execPath, [join(link, "toolkit", "scripts", "share.mjs"), "path", "--owner", "o", "--repo", "r", "--key", "k"], { encoding: "utf8", env: { ...process.env, EXPLAIN_DIFF_STATE_DIR: state } });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.trim(), join(state, "pages", "o", "r", "k.html"));
     assert.ok(existsSync(join(state, "pages", "o", "r")));

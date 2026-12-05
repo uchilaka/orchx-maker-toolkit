@@ -9,7 +9,7 @@
 // ~/.claude/state/explain-diff); EXPLAIN_DIFF_BROWSE_DIR overrides where the
 // sibling browse skill lives. Both exist for tests.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -70,6 +70,9 @@ function main(argv) {
   return 2;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+// import.meta.url is realpathed by Node, argv[1] is not: through the symlink the
+// global install creates they differ, so compare real paths.
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+if (isMain) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exitCode = 1; }
 }
