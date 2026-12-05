@@ -14,8 +14,15 @@
 // Known prefixes are the ones already naming review files in ~/pr-reviews/<project>/,
 // so the list grows as reviews are saved.
 //
-// Usage: <pr body on stdin> | ticket-key.mjs --branch <name> [--reviews-dir <dir>]
-// Prints the key, or nothing. Always exits 0 on valid arguments.
+// Usage:
+//   gh pr view <n> --json headRefName,body | ticket-key.mjs [--reviews-dir <dir>]
+//   ticket-key.mjs --current-branch [--reviews-dir <dir>]     (branch-only review)
+// Prints the key, or nothing. Exits 2 on bad arguments or input.
+//
+// There is deliberately no --branch flag. A PR's head branch is chosen by its author and
+// git allows `$(...)` in branch names, so a caller that typed one into a command line
+// would run it. The branch only ever arrives as JSON on stdin, or from git itself.
+import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -65,19 +72,38 @@ async function readStdin() {
   return body;
 }
 
+function fail(message) {
+  process.stderr.write(`ticket-key: ${message}\n`);
+  process.exit(2);
+}
+
 async function main(argv) {
-  const args = { branch: '', reviewsDir: null };
-  for (let i = 0; i < argv.length; i += 2) {
-    if (argv[i] === '--branch') args.branch = argv[i + 1] ?? '';
-    else if (argv[i] === '--reviews-dir') args.reviewsDir = argv[i + 1];
-    else {
-      process.stderr.write(`ticket-key: unknown argument ${argv[i]}\n`);
-      process.exit(2);
-    }
+  let reviewsDir = null;
+  let currentBranch = false;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--reviews-dir') reviewsDir = argv[++i];
+    else if (argv[i] === '--current-branch') currentBranch = true;
+    else fail(`unknown argument ${argv[i]} (the branch comes from gh JSON on stdin or --current-branch, never --branch)`);
   }
-  const body = await readStdin();
-  const knownPrefixes = args.reviewsDir ? knownPrefixesFrom(args.reviewsDir) : [];
-  const found = ticketKey({ branch: args.branch, body, knownPrefixes });
+
+  let branch = '';
+  let body = '';
+  if (currentBranch) {
+    // Doesn't read stdin, so an inherited stdin that never closes can't hang it.
+    branch = execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).trim();
+  } else {
+    let pr;
+    try {
+      pr = JSON.parse(await readStdin());
+    } catch {
+      fail('expected `gh pr view <n> --json headRefName,body` on stdin');
+    }
+    branch = typeof pr?.headRefName === 'string' ? pr.headRefName : '';
+    body = typeof pr?.body === 'string' ? pr.body : '';
+  }
+
+  const knownPrefixes = reviewsDir ? knownPrefixesFrom(reviewsDir) : [];
+  const found = ticketKey({ branch, body, knownPrefixes });
   if (found) process.stdout.write(`${found}\n`);
 }
 

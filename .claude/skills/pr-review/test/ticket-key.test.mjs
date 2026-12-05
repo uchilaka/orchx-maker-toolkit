@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,21 +60,58 @@ test('known prefixes come from ticketed review filenames only', () => {
   assert.deepEqual(knownPrefixesFrom(join(dir, 'missing')), []);
 });
 
-test('the CLI waits for a body that arrives late on a pipe, as gh writes it', () => {
-  // A shell pipe from a slow writer leaves stdin empty and non-blocking at first;
-  // a synchronous read then throws EAGAIN instead of waiting.
-  const out = execFileSync(
-    'sh',
-    ['-c', `(sleep 0.3; echo 'https://linear.app/acme/issue/ENG-42/x') | node "${script}" --branch main`],
-    { encoding: 'utf8' },
-  );
-  assert.equal(out, 'ENG-42\n');
-});
+const run = (args, input) =>
+  execFileSync('node', [script, ...args], { input, encoding: 'utf8' });
 
-test('the CLI reads the body on stdin and prints the key, or nothing', () => {
+test('the CLI reads headRefName and body from gh JSON on stdin', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ticket-key-'));
   writeFileSync(join(dir, 'LAR-1_PR-1_a.md'), '');
-  const run = (args, input) => execFileSync('node', [script, ...args], { input, encoding: 'utf8' });
-  assert.equal(run(['--branch', 'main', '--reviews-dir', dir], 'UTF-8, then LAR-9'), 'LAR-9\n');
-  assert.equal(run(['--branch', 'main', '--reviews-dir', dir], 'UTF-8 only'), '');
+  const pr = (headRefName, body) => JSON.stringify({ headRefName, body });
+  assert.equal(run(['--reviews-dir', dir], pr('main', 'UTF-8, then LAR-9')), 'LAR-9\n');
+  assert.equal(run(['--reviews-dir', dir], pr('main', 'UTF-8 only')), '');
+  assert.equal(run([], pr('LAR-686/x', '')), 'LAR-686\n');
+});
+
+test('a hostile branch name in the JSON is only text', () => {
+  // The skills never type the branch name into a command; it travels as JSON.
+  const marker = join(mkdtempSync(join(tmpdir(), 'ticket-key-')), 'pwned');
+  const json = JSON.stringify({ headRefName: `LAR-9/$(touch ${marker})`, body: '' });
+  const out = execFileSync('sh', ['-c', `printf '%s' "$PR_JSON" | node "${script}"`], {
+    env: { ...process.env, PR_JSON: json },
+    encoding: 'utf8',
+  });
+  assert.equal(out, 'LAR-9\n');
+  assert.equal(existsSync(marker), false);
+});
+
+test('the CLI refuses --branch, so no caller can paste a branch name into a command', () => {
+  const r = spawnSync('node', [script, '--branch', 'LAR-1/x'], { input: '', encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--branch/);
+});
+
+test('--current-branch asks git and never waits on stdin', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'ticket-key-repo-'));
+  execFileSync('git', ['init', '-q', '-b', 'LAR-7/x', repo]);
+  // stdin is a pipe that is never closed; the CLI must not wait for it.
+  const child = spawn('node', [script, '--current-branch'], { cwd: repo, stdio: ['pipe', 'pipe', 'inherit'] });
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  const code = await new Promise((resolve) => {
+    const timer = setTimeout(() => { child.kill(); resolve('timeout'); }, 3000);
+    child.on('exit', (c) => { clearTimeout(timer); resolve(c); });
+  });
+  assert.equal(code, 0);
+  assert.equal(out, 'LAR-7\n');
+});
+
+test('the CLI waits for JSON that arrives late on a pipe, as gh writes it', () => {
+  // A shell pipe from a slow writer leaves stdin empty and non-blocking at first;
+  // a synchronous read then throws EAGAIN instead of waiting.
+  const json = JSON.stringify({ headRefName: 'main', body: 'https://linear.app/acme/issue/ENG-42/x' });
+  const out = execFileSync('sh', ['-c', `(sleep 0.3; printf '%s' "$PR_JSON") | node "${script}"`], {
+    env: { ...process.env, PR_JSON: json },
+    encoding: 'utf8',
+  });
+  assert.equal(out, 'ENG-42\n');
 });

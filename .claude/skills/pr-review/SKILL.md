@@ -47,11 +47,11 @@ git log main...HEAD --oneline
 Find the ticket key (`LAR-522`, `COM-1053`) with the bundled script. It trusts the branch name first, then a Linear or Jira link in the PR body, then a bare key only when its prefix already names a review in `~/pr-reviews/<project>/`, so look-alikes such as `UTF-8` never become the key:
 
 ```bash
-gh pr view <number> --json body -q .body \
-  | node "${CLAUDE_SKILL_DIR}/scripts/ticket-key.mjs" --branch <headRefName> --reviews-dir ~/pr-reviews/<project>
+gh pr view <number> --json headRefName,body \
+  | node "${CLAUDE_SKILL_DIR}/scripts/ticket-key.mjs" --reviews-dir ~/pr-reviews/<project>
 ```
 
-For a branch-only review, pass `--branch "$(git branch --show-current)"` with `</dev/null` as the body. It prints the key or nothing; nothing means the file name drops the ticket segment (Step 5). Don't fall back to matching the body yourself.
+For a branch-only review, run it with `--current-branch` instead of the pipe. Never type the branch name into the command: a PR's author chooses it, and git allows `$(…)` in branch names. The script has no `--branch` flag for that reason. It prints the key or nothing; nothing means the file name drops the ticket segment (Step 5). Don't fall back to matching the body yourself.
 
 ### Step 3: Security check
 
