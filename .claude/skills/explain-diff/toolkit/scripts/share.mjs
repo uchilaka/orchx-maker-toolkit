@@ -4,6 +4,8 @@
 //
 //   share.mjs path --owner O --repo R --key K   print the page path, make its folder
 //   share.mjs local <page.html> [--no-open]     serve the page through /browse and open it
+//   share.mjs key --kind K --mode M [--number N | --branch B | --from F --to T | --sha S]
+//                                               print the page key for a target
 //
 // EXPLAIN_DIFF_STATE_DIR overrides the state root (default
 // ~/.claude/state/explain-diff); EXPLAIN_DIFF_BROWSE_DIR overrides where the
@@ -45,6 +47,16 @@ const stateDir = () => process.env.EXPLAIN_DIFF_STATE_DIR || join(homedir(), '.c
 // share.mjs sits at <skills>/explain-diff/toolkit/scripts, browse at <skills>/browse.
 const browseDir = () => process.env.EXPLAIN_DIFF_BROWSE_DIR || join(HERE, '..', '..', '..', 'browse');
 
+const MODES = ['summary', 'teach-me', 'expert'];
+// The flags each target kind needs for `key`, as [pageKey property, flag name].
+const KEY_FIELDS = {
+  pr: [['number', 'number']],
+  branch: [['branch', 'branch']],
+  range: [['from', 'from'], ['to', 'to']],
+  commit: [['sha', 'sha']],
+  worktree: [['branch', 'branch']],
+};
+
 const flag = (args, name) => {
   const i = args.indexOf(`--${name}`);
   return i < 0 ? undefined : args[i + 1];
@@ -52,6 +64,21 @@ const flag = (args, name) => {
 
 function main(argv) {
   const [cmd, ...args] = argv;
+  if (cmd === 'key') {
+    const kind = flag(args, 'kind');
+    const mode = flag(args, 'mode');
+    if (!MODES.includes(mode)) { console.error(`key: --mode must be one of ${MODES.join(', ')}`); return 2; }
+    const fields = KEY_FIELDS[kind];
+    if (!fields) { console.error(`key: --kind must be one of ${Object.keys(KEY_FIELDS).join(', ')}`); return 2; }
+    const target = { kind };
+    for (const [prop, name] of fields) {
+      const v = flag(args, name);
+      if (!v) { console.error(`key: --kind ${kind} needs --${name}`); return 2; }
+      target[prop] = v;
+    }
+    console.log(pageKey(target, mode));
+    return 0;
+  }
   if (cmd === 'path') {
     const file = pagePath(stateDir(), flag(args, 'owner'), flag(args, 'repo'), flag(args, 'key'));
     mkdirSync(dirname(file), { recursive: true });
@@ -66,7 +93,7 @@ function main(argv) {
     const r = spawnSync(process.execPath, [ctl, 'ensure', page, ...(args.includes('--no-open') ? [] : ['--open'])], { stdio: 'inherit' });
     return r.status ?? 1;
   }
-  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open])');
+  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ...)');
   return 2;
 }
 

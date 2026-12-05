@@ -96,7 +96,27 @@ Write the checked page to the path `share.mjs path` prints, not to one of your o
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" path --owner <owner> --repo <repo> --key <key>
 ```
 
-`<key>` names the page after what it explains: `pr-<number>-<mode>`, `<branch-slug>-<mode>`, `<sha7>..<sha7>-<mode>` for a range, `<sha7>-<mode>` for a commit, or `<branch-slug>-wip-<mode>` for uncommitted work. The script creates the folder and rejects an owner, repo or key that could escape it. Re-explaining the same change in the same mode overwrites the same file.
+The same change must land at the same path on every run, so take each argument from one fixed source:
+
+- **`<owner>` and `<repo>`:** for a PR target, the PR's base repository: `gh pr view <n> --json baseRepository` gives its owner login and name. For any other target, the repo `gh repo view --json owner,name` resolves in the working directory. If that fails, parse them from the `origin` remote's URL. With no remote at all, use owner `local` and, as repo, the name of the repository's top-level folder (`git rev-parse --show-toplevel`).
+- **`<key>`:** don't write it by hand. Print it with `share.mjs key`, which applies the toolkit's naming rules:
+
+  ```bash
+  node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" key --kind <kind> --mode <mode> <target flags>
+  ```
+
+  | Target | `--kind` and flags | Key |
+  | --- | --- | --- |
+  | a PR | `pr --number <n>` | `pr-<n>-<mode>` |
+  | a branch | `branch --branch <name>` | `<branch-slug>-<mode>` |
+  | a range | `range --from <sha> --to <sha>` | `<sha7>..<sha7>-<mode>` |
+  | a single commit | `commit --sha <sha>` | `<sha7>-<mode>` |
+  | no target, with uncommitted changes | `worktree --branch <current branch>` | `<branch-slug>-wip-<mode>` |
+  | no target, clean tree | `branch --branch <current branch>` | `<branch-slug>-<mode>` |
+
+  Resolve a range's ends to commit shas (`git rev-parse`) before passing them: the key keeps their first 7 characters, so a ref name would be cut instead. A single commit is keyed as a commit even though Step 2 collected it as `<sha>~1..<sha>`. The branch slug is lowercased, with every run of characters outside `[a-z0-9._-]` turned into `-`.
+
+The script creates the folder and rejects an owner, repo or key that could escape it. Re-explaining the same change in the same mode overwrites the same file.
 
 Then open it:
 

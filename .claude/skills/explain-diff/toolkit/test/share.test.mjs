@@ -76,6 +76,30 @@ describe("CLI", () => {
     assert.equal(r.stdout.trim(), join(state, "pages", "o", "r", "k.html"));
     assert.ok(existsSync(join(state, "pages", "o", "r")));
   });
+  test("key prints pageKey for each kind", () => {
+    const cases = [
+      [["--kind", "pr", "--number", "52", "--mode", "expert"], "pr-52-expert"],
+      [["--kind", "branch", "--branch", "feat/X y", "--mode", "summary"], "feat-x-y-summary"],
+      [["--kind", "range", "--from", "abcdef123", "--to", "0123456aa", "--mode", "expert"], "abcdef1..0123456-expert"],
+      [["--kind", "commit", "--sha", "abcdef123456", "--mode", "teach-me"], "abcdef1-teach-me"],
+      [["--kind", "worktree", "--branch", "LAR-1/Do It", "--mode", "expert"], "lar-1-do-it-wip-expert"],
+    ];
+    for (const [args, want] of cases) {
+      const r = run(["key", ...args]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim(), want);
+    }
+  });
+  test("key refuses an unknown mode", () => {
+    const r = run(["key", "--kind", "pr", "--number", "1", "--mode", "deep"]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /mode/);
+  });
+  test("key refuses a missing field for the kind", () => {
+    const r = run(["key", "--kind", "range", "--from", "abc1234", "--mode", "expert"]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /--to/);
+  });
   test("path rejects a traversing owner", () => {
     const r = run(["path", "--owner", "..", "--repo", "r", "--key", "k"], { EXPLAIN_DIFF_STATE_DIR: tmp() });
     assert.notEqual(r.status, 0);
