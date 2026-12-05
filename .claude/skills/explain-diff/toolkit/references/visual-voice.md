@@ -1,6 +1,6 @@
-# The /pro-voice register, with a bias toward visuals
+# The voice on the page, with a bias toward visuals
 
-`/pro-voice` owns the voice: read its SKILL.md and the profile at `~/.claude/voice/<name>.yml` before writing. This file covers only how that voice turns into a page that explains a diff.
+When the `pro-voice` skill and a profile in `~/.claude/voice/` are present, they own the voice: the overlay's Step 2 loads both before anything is written. Without them, upstream's per-mode voice rules in `references/output-formats.md` own it. Either way, this file covers only how that voice turns into a page that explains a diff. <!-- publish-prep: allow portability — optional evidence source, skipped when absent -->
 
 ## The cell
 
@@ -24,7 +24,7 @@ Each idea gets one picture, and the prose underneath annotates it instead of ret
 | an abstract concept with no mechanism to draw              | an analogy from ordinary life, one short paragraph | next to the term |
 
 - `#how` always has a diagram. The checker enforces it.
-- Use mermaid (`<pre class="mermaid">`, with `<` written as `&lt;`) by default. Use inline SVG only when mermaid can't show it (a timeline to scale, a layout), and load the `artifact-diagramming` skill first. Take every SVG color from the page's tokens.
+- Use mermaid (`<pre class="mermaid">`, with `<` written as `&lt;`) by default. Use inline SVG only when mermaid can't show it (a timeline to scale, a layout), and take every SVG color from the page's tokens, so it follows the light/dark switch.
 - Draw from the real mechanism: names from the code, real exit codes, real file names. A box labelled "Process data" is noise.
 - Keep a diagram to about 9 nodes. If it needs more, split it into two ideas.
 

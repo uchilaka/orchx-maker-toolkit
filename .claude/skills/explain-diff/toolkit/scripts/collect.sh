@@ -15,6 +15,8 @@
 #   2  nothing to explain (empty diff)
 #   3  a PR was asked for but gh is missing, unauthenticated, or can't see it
 #
+# Requires: git, and gh for a PR target.
+#
 # The diff goes to stdout as-is. The skill must never copy a secret value from
 # it into the page; check-page.mjs scans the finished page for the common ones.
 
