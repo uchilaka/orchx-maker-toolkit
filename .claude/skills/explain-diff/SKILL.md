@@ -4,6 +4,7 @@ description: Explains a code diff, commit, branch, or PR at three depths — sum
 metadata:
   author: chrisgraffagnino
   version: 1.0.0
+  vendored_by: orchx-maker-toolkit
 ---
 
 # Explain Diff
@@ -54,6 +55,8 @@ Related: a dedicated code-review command (e.g. /code-review in Claude
 Code) finds and verifies bugs; explain-diff builds understanding and
 points at where the risk concentrates.
 ```
+
+If `toolkit/overlay.md` exists in this skill's folder, read it first: it amends Steps 1, 2 and 5 below.
 
 ## Step 1: Parse arguments
 
