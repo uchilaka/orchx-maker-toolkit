@@ -25,7 +25,7 @@ The maintainer's existing user-level `explain-this` skill already makes teaching
 
 - **Code from a private repo appears on a public URL.** Publishing must refuse when the source repo is private or its visibility can't be determined.
 - A secret from a diff appears on any page, local or public.
-- Anything pushed to the explainers repo without an explicit yes for that run. (The PR comment that follows a confirmed push is the one default outward step: the maintainer chose it.)
+- Anything pushed to the explainers repo without an explicit yes for that run, except an unattended run that passes every gate (see "Unattended runs"), which the maintainer authorized. (The PR comment that follows a confirmed push is the one default outward step: the maintainer chose it.)
 - Upstream's files edited so heavily that `git subtree pull` conflicts on every update.
 - A plugin user without the maintainer's setup (`/pro-voice` profile, `~/pr-reviews`, `~/project-plans`, Linear) gets an error instead of upstream behavior.
 
@@ -105,6 +105,30 @@ Upstream defaults to `summary` when no mode is given. The overlay replaces that 
 
 The question also offers `--html` when the recommendation is `expert` or `teach-me`, since those are the modes a page helps most.
 
+### Unattended runs
+
+When another workflow runs the skill (the backlog worker, a review skill, any subagent), it must not stop to ask. Callers pass `--unattended`; the overlay also treats a run as unattended when it is executing inside a subagent with no user to answer. In that mode every question becomes a decision, and the decision is reported instead of asked:
+
+```mermaid
+flowchart TD
+  A[Unattended run] --> B{Change trivial?}
+  B -- yes --> S[Terminal summary only, no page]
+  B -- no --> M[Pick mode by the Choosing a mode rules]
+  M --> P[Write local page, never open a browser]
+  P --> G{Publishable and no security label?}
+  G -- no --> L[Stay local; report the path]
+  G -- yes --> R{Pages repo already exists?}
+  R -- no --> L
+  R -- yes --> U[Push, comment the link on the PR]
+  U --> Rep[Report URL, mode and why to the caller]
+  L --> Rep
+```
+
+- **If:** a trivial change gets the terminal summary and no page at all.
+- **How:** mode is chosen by the same rules as an attended run, without the question.
+- **Where:** a page always lands locally. It is published only when every publish gate passes and the PR carries no `security` label; a draft PR alone doesn't block it here, since a draft in a public repo is already public. It never creates the Pages repo (that needs one attended yes first), and it never opens `/browse`.
+- **What the caller gets back:** one line with the mode, the local path, and the URL or the reason it stayed local, so a hand-off or PR body can carry it.
+
 ### Upstream edits
 
 The only change to upstream's `SKILL.md`: one line directly above its Step 1 saying "If `toolkit/overlay.md` exists in this skill's folder, read it first: it amends Steps 1, 2 and 5 below." The overlay then states its amendments by upstream step number: Step 1 loses the `summary` default (see "Choosing a mode"), Step 2 uses `collect.sh` and adds why-gathering, so the terminal markdown and the page share the same evidence, and Step 5 is replaced by the template, check and destination flow. A hook above Step 1 conflicts with upstream only if they edit that heading. Plus a `metadata.vendored_by` note in frontmatter. Trigger phrases from `explain-this` ("walk me through this change", "help me understand this PR", "teach me this change", "quiz me on this diff") are appended to upstream's `description`.
@@ -169,6 +193,7 @@ Claude skill, in this repo, globally mounted with `mise run install:claude-globa
 - Private source repos: refuse to publish, offer `/browse` only.
 - Post the link on the PR by default once a page is published (changed from "ask each time" during design).
 - Draft PRs and PRs labelled `security` are warned about inside the publish question, not refused; the per-run yes stays the control.
+- In agentic workflows the skill uses discretion on whether, how and where an explainer lands, to minimize interruptions (see "Unattended runs").
 - Mode choice uses discretion: when the user names no mode, the skill weighs the change's complexity and the volume of work in progress before deciding whether to ask (see "Choosing a mode").
 
 ## Calls made by the designer (correctable)
@@ -178,6 +203,7 @@ Claude skill, in this repo, globally mounted with `mise run install:claude-globa
 - Sandboxed `.html` serving in `/browse` folder mode.
 - Page paths, config key, default repo name `explainers`, `robots.txt` + `noindex`.
 - The overlay hook sits above upstream Step 1 so mode choice and why-gathering shape the terminal markdown too, not only the page.
+- Unattended runs: `--unattended` plus subagent detection; trivial changes get no page; auto-publish only past every gate and without a `security` label; never create the Pages repo or open a browser unattended.
 - No publish flag: every `--html` page opens locally, then publishable pages get one "also publish?" question.
 - Source-repo and key rules in "Publishing", including both repos public for fork PRs and never publishing unpushed or uncommitted work.
 - Publishing asks before the first repo creation and before each push; the PR comment follows without a question.
