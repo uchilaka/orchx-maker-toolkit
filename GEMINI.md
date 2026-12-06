@@ -1,8 +1,8 @@
 # 🛠 Project Context: OrchX Maker Toolkit
 
 > **Status:** Refactoring for Open Source / Distribution
-> **Current Version:** v0.11.0-alpha
-> **Last Sync:** 2026-12-01
+> **Current Version:** v0.12.0-alpha
+> **Last Sync:** 2026-12-05
 
 ---
 
