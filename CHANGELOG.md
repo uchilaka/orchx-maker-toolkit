@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`/triage-findings` step 4c.5:** each retry of a failing fix must be a different fix inside the finding's own files and tests, and it may stop before 3 attempts when none is left, naming what it ruled out. Eval 4 now covers the revert path. ([#61](https://github.com/uchilaka/orchx-maker-toolkit/pull/61))
+
 ## [0.12.0-alpha] - 2026-12-05
 
 ### Added
