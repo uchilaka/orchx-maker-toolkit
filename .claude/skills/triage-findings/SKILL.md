@@ -40,7 +40,7 @@ If the doc already has **Triage** lines (a re-run), skip findings that already c
 
 The mode is **own WIP** when the work is the user's:
 
-- **With a PR**: the PR's author equals `gh api user -q .login` (GitLab: `glab api user`, `.username`), and every commit on the PR is authored by `git config user.email`: `git log <base>..HEAD --format=%ae`, where `<base>` is `origin/<baseRefName>`, or `<baseRefName>` when there's no remote. Run `git fetch origin <baseRefName>` first: a stale base puts other people's already-merged commits in the range, which reads as teammate mode. Draft or ready doesn't matter.
+- **With a PR**: the PR's author equals `gh api user -q .login` (GitLab: `glab api user`, `.username`), and every commit on the PR is authored by `git config user.email`: `git log <base>..HEAD --format=%ae`, where `<base>` is `origin/<baseRefName>`, or `<baseRefName>` when there's no remote. When there's a remote, run `git fetch origin <baseRefName>` first: a stale base puts other people's already-merged commits in the range, which reads as teammate mode. Draft or ready doesn't matter.
 
   <!-- TODO(LAR-689): commits made in GitHub's UI carry the account's email and read as someone else's. -->
 
