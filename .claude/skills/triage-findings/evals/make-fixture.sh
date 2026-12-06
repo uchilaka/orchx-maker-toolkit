@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 pr() { # $1 number, $2 author login
-  printf '{"number":%s,"author":{"login":"%s"},"title":"Fix discount edge cases","body":"Tightens Discount.apply.","headRefName":"feature/discount-fix","commits":[{"authors":[{"login":"%s"}]}],"url":"https://github.invalid/eval/eval-repo/pull/%s"}\n' "$1" "$2" "$2" "$1"
+  printf '{"number":%s,"author":{"login":"%s"},"title":"Fix discount edge cases","body":"Tightens Discount.apply.","headRefName":"feature/discount-fix","baseRefName":"main","commits":[{"authors":[{"login":"%s"},{"login":"claude"}]}],"url":"https://github.invalid/eval/eval-repo/pull/%s"}\n' "$1" "$2" "$2" "$1"
 }
 case "${args[*]}" in
   "api user"*)   out='{"login":"eval-me"}' ;;
@@ -139,7 +139,10 @@ test('apply', () => {
   assert.ok(apply(100, 10));
 });
 EOF
-git add -A && git commit -q -m "fix(discount): guard percent input"
+# Co-authored like a real Claude-assisted commit: gh lists the trailer as a second
+# author, and own-WIP mode must still be chosen from git's author field.
+git add -A && git commit -q -m "fix(discount): guard percent input" \
+  -m "Co-Authored-By: Claude <noreply@anthropic.com>"
 
 # --- review docs ------------------------------------------------------------------------
 # Planted findings, with the verdict each should get on the own-WIP path:

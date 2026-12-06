@@ -15,7 +15,7 @@ It only ever commits locally. It never pushes, never posts to the PR, never runs
 ## Inputs
 
 - **Review doc**: usually a path under `~/pr-reviews/<project>/`, but any review doc in the same format works. When called by a review skill, it's the doc that skill just saved. Run by hand with no path, list the five newest docs for the current repo's `<project>` and ask which one.
-- **PR context**: number, author, title, body and head branch. A calling skill passes what it already fetched. Otherwise the number is the argument if one was given, else the one in the doc's `PR` row (a URL ending in the number). If both exist and disagree, stop and ask. Fetch the rest with `gh pr view <n> --json number,author,title,body,headRefName,commits` (GitLab: `glab mr view <n> -F json`). A doc whose `PR` row (`PR/MR` in `/live-code-review` docs) is `branch-only` has no PR; its branch is the doc's `Branch` row.
+- **PR context**: number, author, title, body and head branch. A calling skill passes what it already fetched. Otherwise the number is the argument if one was given, else the one in the doc's `PR` row (a URL ending in the number). If both exist and disagree, stop and ask. Fetch the rest with `gh pr view <n> --json number,author,title,body,headRefName,baseRefName` (GitLab: `glab mr view <n> -F json`). A doc whose `PR` row (`PR/MR` in `/live-code-review` docs) is `branch-only` has no PR; its branch is the doc's `Branch` row.
 
 Every finding is a line in the doc's `## Findings` that starts with a stoplight emoji or its shortcode (`:red_circle:`, `:warning:`, `:green_apple:`). Praise (🎉 / `:tada:`) is never triaged. Questions (❓ / `:question:`) have no fix/defer/dismiss outcome: put them in the batch for the user to answer.
 
@@ -40,7 +40,11 @@ If the doc already has **Triage** lines (a re-run), skip findings that already c
 
 The mode is **own WIP** when the work is the user's:
 
-- **With a PR**: the PR's author equals `gh api user -q .login` (GitLab: `glab api user`, `.username`), and so does the author of every commit on the PR (`commits[].authors[].login`). Draft or ready doesn't matter.
+- **With a PR**: the PR's author equals `gh api user -q .login` (GitLab: `glab api user`, `.username`), and every commit on the PR is authored by `git config user.email`: `git log <base>..HEAD --format=%ae`, where `<base>` is `origin/<baseRefName>`, or `<baseRefName>` when there's no remote. When there's a remote, run `git fetch origin <baseRefName>` first: a stale base puts other people's already-merged commits in the range, which reads as teammate mode. Draft or ready doesn't matter.
+
+  <!-- TODO(LAR-689): commits made in GitHub's UI carry the account's email and read as someone else's. -->
+
+  Use git's author field, not `gh`'s `commits[].authors[]`: GitHub lists `Co-Authored-By` trailers there too, so a commit Claude co-authored would read as someone else's. A co-author never counts as the user, and never counts against them.
 - **Without a PR**: there's at least one commit since the default branch, and every one (`git log <default>..HEAD --format=%ae`) is authored by `git config user.email`. An empty range is not own WIP.
 
 Anything else is **teammate** mode, including authorship you can't establish. Say which mode you chose and why in one line, then follow its path.
@@ -105,7 +109,7 @@ Then for each VALID finding that 4b didn't hold, one at a time. When one finding
 
 Put everything that still needs a decision to the user in one message, grouped by category, each finding with its stoplight emoji and review-triage's recommendation and reason:
 
-- **Teammate mode**: every finding, with the 4a verdict and its code quote for fix-now ones, and the exact validation command that approving a fix would run on the user's machine (it comes from the teammate's branch).
+- **Teammate mode**: every finding, with the 4a verdict and its code quote for fix-now ones, and the exact validation command that approving a fix would run on the user's machine (it comes from the teammate's branch). Trace the command to every file that names or defines it: `CLAUDE.md` may name `mise run test` while `mise.toml` defines it, and that task may call a `package.json` script. If the PR's diff changes any file in that chain, say so on its own line above the command, naming each changed file: approving a fix runs what the teammate wrote there.
 - **Own-WIP mode**: defer and dismiss recommendations, findings held in 4b or 4c (security first), OUT-OF-SCOPE findings, questions, and a one-line summary of what was committed, ALREADY-FIXED, INVALID and `needs attention`, with SHAs.
 - **Both**: if anything may be deferred and the Linear team isn't obvious from project memory or `~/CLAUDE.md`, ask for it here.
 
