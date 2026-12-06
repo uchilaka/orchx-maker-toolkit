@@ -64,7 +64,8 @@ chmod +x "$dir/bin/gh"
 # --- repo -------------------------------------------------------------------------------
 cd "$dir/repo"
 if [ "$scenario" != discount ]; then
-  # shellcheck source=carve-out-fixture.sh
+  # The scenario's own script, e.g. carve-out-fixture.sh or revert-fixture.sh.
+  # shellcheck source=/dev/null
   . "$here/$scenario-fixture.sh"
   echo "$dir"
   exit 0

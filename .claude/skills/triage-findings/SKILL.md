@@ -133,7 +133,7 @@ This skill owns the **Triage** line format. Every triaged finding in the doc end
 |---|---|
 | Fixed | ``Fix now — <reason> — Fixed in `<sha>` `` |
 | Fixed by an earlier commit in this run | ``Fix now — <reason> — Fixed in `<earlier sha>` (with <finding>)`` |
-| Failed 3 times, or committed unvalidated | `Fix now — <reason> — needs attention: <what was tried, what failed>` |
+| Failed after at most 3 attempts (sooner once no in-bounds fix is left), or committed unvalidated | `Fix now — <reason> — needs attention: <what was tried, what failed>` |
 | ALREADY-FIXED in 4a | `Dismissed — already fixed at HEAD: <quoted line>` |
 | INVALID in 4a | `Dismissed — invalid: <evidence>` |
 | Deferred | `Deferred — <reason>`, plus a `**Ticket**: [<ISSUE-ID>](<url>)` line under it |
