@@ -81,6 +81,17 @@ const CASES = [
     { trackers: { LAR: ACME_URL }, stop_max_blocks: 2 },
   ],
   [
+    'a team key with digits after its first letter',
+    'linear:\n  workspace: acme\n  teams: [A11Y, OPS2, 2FA]\n',
+    { trackers: { A11Y: ACME_URL, OPS2: ACME_URL }, stop_max_blocks: 2 },
+  ],
+  [
+    'a workspace written with capitals',
+    'linear:\n  workspace: Acme\n  teams: [LAR]\n',
+    { trackers: { LAR: ACME_URL }, stop_max_blocks: 2 },
+  ],
+  ['a workspace that starts with a dash', 'linear:\n  workspace: -acme\n  teams: [LAR]\n', { trackers: { LAR: '' }, stop_max_blocks: 2 }],
+  [
     'a workspace slug with URL characters is not spliced into the link',
     'linear:\n  workspace: acme/evil?x=\n  teams: [LAR]\n',
     { trackers: { LAR: '' }, stop_max_blocks: 2 },

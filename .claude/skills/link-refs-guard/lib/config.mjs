@@ -45,8 +45,9 @@ export const stateDir = () =>
 const unquote = (v) => v.replace(/^(['"])(.*)\1$/, '$2');
 
 // Both feed a regex or a URL, so a typo can't widen what gets flagged or where the link
-// points: a prefix is capital letters only, a workspace slug a plain URL segment.
-const TEAM_KEY = /^[A-Z]+$/;
+// points: a prefix is a capital letter then capitals or digits (A11Y), a workspace slug
+// a plain URL segment. Linear slugs are lowercase, so `Acme` is read as `acme`.
+const TEAM_KEY = /^[A-Z][A-Z0-9]*$/;
 const WORKSPACE = /^[a-z0-9][a-z0-9-]*$/;
 
 // `[LAR, OPS]` on one line, or a bare `LAR` for one team, which is the likeliest way to
@@ -81,7 +82,7 @@ export function parseConfig(text) {
     }
     if (indent && section === 'linear') {
       inTeams = key === 'teams' && !value;
-      if (key === 'workspace') linear.workspace = unquote(value);
+      if (key === 'workspace') linear.workspace = unquote(value).toLowerCase();
       if (key === 'teams' && value) linear.teams.push(...inlineList(value));
       continue;
     }
