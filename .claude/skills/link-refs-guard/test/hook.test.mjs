@@ -161,10 +161,34 @@ test('Linear save_comment: an issue id field is not a reference', () => {
 
 test('Claude Docs batch: nested markdown is scanned', () => {
   const r = mcp('mcp__claude_ai_Claude_Docs__batch', {
-    container: { kind: 'project', create: { name: 'LAR-9 notes', doc: { markdown: '# x\n\nLAR-9 is open' } } },
+    container: { kind: 'project', create: { name: 'LAR-9 notes', doc: { markdown: '# x\n\nLWS-12 is open' } } },
   });
   assert.strictEqual(r.status, 2);
+  assert.match(r.stderr, /LWS-12/);
+  assert.doesNotMatch(r.stderr, /LAR-9/); // the name is not markdown, so not scanned
 });
+
+test('Claude Docs batch: a name beside clean markdown is not scanned', () => {
+  const r = mcp('mcp__claude_ai_Claude_Docs__batch', {
+    container: { kind: 'project', create: { name: 'LAR-9 notes', doc: { markdown: '# x\n\nAll linked.' } } },
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
+for (const key of ['body', 'content', 'description', 'markdown', 'text', 'patch', 'payload']) {
+  test(`MCP: a bare ref under the markdown key "${key}" blocks`, () => {
+    const r = mcp('mcp__linear__save_document', { title: 'x', [key]: 'see #3' });
+    assert.strictEqual(r.status, 2);
+    assert.match(r.stderr, /#3/);
+  });
+}
+
+for (const key of ['title', 'name', 'issueId', 'summary']) {
+  test(`MCP: a ref under the plain key "${key}" is left alone`, () => {
+    const r = mcp('mcp__linear__save_document', { [key]: 'see #3' });
+    assert.strictEqual(r.status, 0, r.stderr);
+  });
+}
 
 test('input that is not JSON fails open, without blocking', () => {
   const r = run('pre', 'not json');
