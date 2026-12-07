@@ -29,6 +29,9 @@ PreToolUse rather than PostToolUse: after the tool runs, the comment is already 
 
 ```yaml
 # Linear: each team key is checked and linked to https://linear.app/<workspace>/issue/<id>.
+# A team key is a capital letter then capitals or digits (LAR, A11Y); others are ignored.
+# `teams:` also takes one bare key (teams: LAR) or `- LAR` lines.
+# A workspace that isn't a plain slug still checks its teams, with no link to suggest.
 linear:
   workspace: <workspace>
   teams: [LAR]

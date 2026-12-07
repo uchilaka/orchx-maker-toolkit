@@ -5,6 +5,9 @@
 // The YAML is deliberately small, so no dependency is needed: top-level `key: value`
 // scalars, plus two maps. `linear:` names a Linear workspace and its team keys once,
 // and each team becomes a prefix linked to https://linear.app/<workspace>/issue/<id>.
+// `teams` is `[LAR, OPS]`, one bare key, or `- LAR` lines; a key that isn't a capital
+// then capitals or digits is ignored, and a workspace that isn't a plain slug leaves
+// its teams checked with no link.
 // `trackers:` names any other prefix with its own URL template (`{id}` becomes the full
 // id, LAR-9), and wins over a team of the same name. A prefix with no URL is still
 // checked; the block message just can't suggest the link.
