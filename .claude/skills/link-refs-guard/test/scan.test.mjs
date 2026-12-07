@@ -33,6 +33,8 @@ const MUST_MATCH = [
   ['ref after a longer fence closes', '````\n```\n#1\n````\nthen #2', ['#2']],
   ['ref after an indented fence closes', '- a\n  ```\n  #1\n  ```\n- then #2', ['#2']],
   ['bracketed ref that is not a link', 'the [#7] item and [LAR-8] too', ['#7', 'LAR-8']],
+  // A known false positive, kept on purpose (SKILL.md, "What counts as a bare reference").
+  ['ordinal in prose', 'go with option #2', ['#2']],
 ];
 
 const MUST_NOT_MATCH = [

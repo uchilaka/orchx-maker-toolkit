@@ -46,8 +46,9 @@ function mask(text) {
 // Not after a word character, & (an HTML entity), / (owner/repo#12) or another # (##12
 // isn't a reference), and not followed by a word character or hyphen, so #123abc and
 // #12-foo aren't PR numbers.
-// TODO(LAR-716): an ordinal in prose ("go with option #2") matches too. Decide whether
-// to exempt it or record it in SKILL.md as a known false positive.
+// An ordinal in prose ("go with option #2") matches too. That's a known false positive,
+// kept on purpose: no pattern tells it from "see fix #2", and exempting words like
+// "option" would let real references through. SKILL.md says how to write around it.
 const PR = /(?<![\w&/#])#(\d+)(?![\w-])/g;
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
