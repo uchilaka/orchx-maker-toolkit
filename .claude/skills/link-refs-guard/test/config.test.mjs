@@ -10,6 +10,7 @@ const ACME_URL = 'https://linear.app/acme/issue/{id}';
 const EXPLICIT = 'https://example.test/{id}';
 const ACME_LAR = 'linear:\n  workspace: acme\n  teams: [LAR]\n';
 
+// TODO(LAR-733): add rows for CRLF and comments inside a linear: block.
 const CASES = [
   [
     'CRLF line endings',

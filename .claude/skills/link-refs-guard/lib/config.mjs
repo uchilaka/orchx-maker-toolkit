@@ -68,6 +68,7 @@ export function parseConfig(text) {
   // After a bare `teams:`, `- LAR` items are teams, until the next key of any kind.
   let inTeams = false;
   for (const raw of text.split(/\r?\n/)) {
+    // TODO(LAR-732): this strip is quadratic on a long whitespace run; make it linear.
     const line = raw.replace(/\s+#.*$/, '').replace(/^#.*$/, '');
     if (!line.trim()) continue;
     const item = line.match(/^\s+-\s*(.+)$/);
@@ -80,6 +81,7 @@ export function parseConfig(text) {
     const [, indent, key, rawValue] = m;
     const value = rawValue.trim();
     if (indent && section === 'trackers') {
+      // TODO(LAR-731): validate these keys and URL templates as linear: values are.
       trackers[key] = unquote(value);
       continue;
     }
