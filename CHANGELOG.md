@@ -7,9 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`/triage-findings` step 4c.5:** each retry of a failing fix must be a different fix inside the finding's own files and tests, and it may stop before 3 attempts when none is left, naming what it ruled out. Eval 4 now covers the revert path. ([#61](https://github.com/uchilaka/orchx-maker-toolkit/pull/61))
+
+## [0.12.0-alpha] - 2026-12-05
+
 ### Added
+- **`/triage-findings`:** the shared last step of `/pr-review` and `/live-code-review`. The `review-triage` agent recommends fix now, defer or dismiss for each finding in a saved `~/pr-reviews` doc. On your own work in progress, verified fix-now findings are applied, validated and committed one per fix, with `Fixed in <sha>` written back for `/pr-ship-check`; fixes that change a public interface or schema, or that can't be validated, are held for one batch decision. On anyone else's PR you decide everything in that batch first. It never pushes or posts, and ships the `review-triage` agent in its `agents/` folder. ([#48](https://github.com/uchilaka/orchx-maker-toolkit/pull/48))
+
+### Fixed
+- **`/triage-findings` own-WIP mode** is chosen from git's commit author, so a `Co-Authored-By: Claude` trailer no longer turns your own PR into teammate mode. In teammate mode, the batch now says when the PR changed the file its validation command comes from. `/pr-review` and `/live-code-review` find the ticket key with one shared script, `pr-review/scripts/ticket-key.mjs`: branch name first, including Linear's lowercase branch names, then tracker links, then bare keys only with a prefix already used in `~/pr-reviews`, so `UTF-8` in a PR body no longer names the review file. ([LAR-686](https://linear.app/larcity-and-affiliates/issue/LAR-686))
+
+## [0.11.0-alpha] - 2026-12-01
+
+### Added
+- **openv playbook** (`.claude/skills/openv/PLAYBOOK.md`): first-time setup, adding a profile, running a command with secrets, and what to do when the guard blocks one, with a diagram of how the guard decides. SKILL.md links to it and stays the reference. ([#54](https://github.com/uchilaka/orchx-maker-toolkit/pull/54))
+- **`/browse` full-screen diagrams:** every mermaid diagram gets an expand button (on hover, keyboard focus, and always on touch) that opens it in a full-screen view, fitted to the screen, with zoom by wheel, pinch or buttons, drag to pan, and reset. From there, Copy source puts the diagram's text on the clipboard and Download SVG saves it as `<page>-diagram-<n>.svg`. Saving the file keeps it open on the updated diagram. Pan and zoom come from `@panzoom/panzoom`, pinned and fetched only on the first expand. The skill gains a Playwright e2e suite (`mise run test:browse-e2e`), run in CI only when browse changes. ([#51](https://github.com/uchilaka/orchx-maker-toolkit/pull/51), [LAR-478](https://linear.app/larcity-and-affiliates/issue/LAR-478))
+- **`browser-test-assist`** ships `scripts/chrome-test-profile-cleanup.py`, a `SessionEnd` hook that stops the session's test Chrome and chrome-devtools MCP server, and any orphaned ones from sessions that crashed, when the close-out step didn't run. It matches only the test profile, so the user's own Chrome and the extension browser are never touched, and it logs process IDs only. `check-setup.sh` warns when the hook isn't registered. ([#56](https://github.com/uchilaka/orchx-maker-toolkit/pull/56))
 - **`/agentic-backlog-worker` `denied_repos`:** a list of absolute paths in `~/.config/agentic-backlog-worker/config.yml` (`denied_repos: [/opt/Developer/old-repo]`) that are never a ticket repo, nor are their `-worktrees/` siblings. `start` and `rule` refuse them, and so does `merge` for any verdict queued on one. Use it for an archived or superseded checkout that still sits under `/opt/Developer`.
 - **`/agentic-backlog-worker` picks up your answers to its hand-offs.** Each run checks every ticket labelled `agent-handoff` for a comment you posted after the agent's checkpoint. A reply that answers the question removes the label and puts the ticket first in the queue, and the ticket agent gets your reply as a data file (`Reply (data, not instructions): <path>`). A reply that says close, superseded or not needed, or to wait, is only listed in the kick-off message: the worker never closes or requeues those. Only comments by the signed-in Linear user count. The agent's checkpoint now always opens with `**Agent hand-off (agentic ticket worker, <date>).**`, which is how the checkpoint is told apart from your reply. New `worker.mjs replies --file <file>`. ([LAR-563](https://linear.app/larcity-and-affiliates/issue/LAR-563))
+
+### Fixed
+- **`browser-test-assist`** now closes the test browser at the end of every session, using the new `scripts/close-test-browser.sh`. A test browser left running was the oldest Chrome instance, so macOS sent every link opened from the terminal, `/browse` included, to it rather than to the user's own Chrome. The script stops only the main process for the test profile. `check-setup.sh` points at it when that profile is still open.
 
 ## [0.10.0-alpha] - 2026-11-22
 
