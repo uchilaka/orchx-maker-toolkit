@@ -1,6 +1,6 @@
 {
   "name": "orchx-maker",
-  "version": "0.12.0-alpha",
+  "version": "0.13.0-alpha",
   "description": "Claude-native skills from the OrchX Maker Toolkit",
   "author": { "name": "Uchenna Chilaka" }
 }
