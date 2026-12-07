@@ -1,5 +1,5 @@
 # herdr backend for spawn-tab.sh. Sourced, not run: it reads label, cwd,
-# split, name, prompt, focus, dry_run and claude_args from the caller and
+# split, name, prompt, focus, force, dry_run and claude_args from the caller and
 # defines backend_spawn, which exits with the codes spawn-tab.sh documents.
 #
 # Requires: herdr, jq
@@ -25,6 +25,21 @@ backend_spawn() {
   taken="$(herdr agent list | jq -r '.result.agents[].name // empty')"
   base="$name"
   while grep -qxF "$name" <<<"$taken"; do name="$base-$n"; n=$((n + 1)); done
+
+  # Asking twice for the same job (re-running a step, say) would start a
+  # second session doing the same work. A tab already carrying this label,
+  # in any workspace, stops it; --force opens another. Matched without regard
+  # to case, and whatever that tab is running.
+  if [[ -n "$label" && $force -eq 0 ]]; then
+    local dupe
+    dupe="$(herdr tab list | jq -r --arg l "$label" \
+      '[.result.tabs[] | select((.label // "" | ascii_downcase) == ($l | ascii_downcase))][0] // empty
+       | "\(.tab_id) \(.agent_status // "no agent")"')"
+    if [[ -n "$dupe" ]]; then
+      echo "spawn-tab: a tab labelled \"$label\" is already open (${dupe%% *}, ${dupe#* }); nothing opened. Switch to it with: herdr tab focus ${dupe%% *}, or pass --force to open another" >&2
+      exit 5
+    fi
+  fi
 
   local focus_flag=--no-focus create pane_path
   [[ $focus -eq 1 ]] && focus_flag=--focus

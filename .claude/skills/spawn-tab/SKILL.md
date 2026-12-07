@@ -7,7 +7,7 @@ description: Open a new terminal tab (or a split pane) running Claude Code, opti
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/spawn-tab.sh" [--label L] [--cwd DIR] [--split right|down] \
-  [--name N] [--prompt TEXT] [--focus] [--dry-run] [-- <claude args...>]
+  [--name N] [--prompt TEXT] [--focus] [--force] [--dry-run] [-- <claude args...>]
 ```
 
 - **Label:** what the user named it, else a 2–4 word title-case label from the job you're handing over (the ticket ID first if there is one). The session's name is derived from it.
@@ -16,6 +16,7 @@ description: Open a new terminal tab (or a split pane) running Claude Code, opti
 - **Split:** only when the user asks for a pane beside this one. A new tab is the default.
 - **Claude flags** go after `--` (`-- --model sonnet`, `-- --permission-mode plan`).
 - Focus stays where it is unless the user asks to switch (`--focus`).
+- **Same label already open:** it opens nothing and exits 5, since that's usually the same job asked for twice. Pass `--force` only when the user wants a second session anyway.
 
 | Exit | Meaning | What to tell the user |
 | ---- | ------- | --------------------- |
@@ -24,6 +25,7 @@ description: Open a new terminal tab (or a split pane) running Claude Code, opti
 | 2 | Usage error | Fix the arguments and retry |
 | 3 | No supported terminal here | Say so, naming the terminals it supports; nothing was opened |
 | 4 | Prompt not sent: the new session isn't ready, or its state can't be told (folder trust, a login) | Ask them to answer it in the new tab. Never answer it yourself: trusting a folder is their call |
+| 5 | A tab with this label is already open; nothing opened | Name that tab and offer to switch to it; don't retry with `--force` unless they ask for a second session |
 
 After starting it, don't poll the new session. If the user wants its result under herdr, read it with `herdr agent read <name> --source recent-unwrapped --lines 80`.
 

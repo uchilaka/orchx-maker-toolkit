@@ -15,6 +15,7 @@ const STUB = `#!/bin/bash
 printf '%s\\n' "$(jq -cn '$ARGS.positional' --args -- "$@")" >> "$STUB_LOG"
 case "$1 $2" in
   "agent list") echo "{\\"result\\":{\\"agents\\":\${STUB_AGENTS:-[]}}}" ;;
+  "tab list") echo "{\\"result\\":{\\"tabs\\":\${STUB_TABS:-[]}}}" ;;
   "tab create") echo '{"result":{"tab":{"tab_id":"w9:t2"},"root_pane":{"pane_id":"w9:p2"}}}' ;;
   "pane split") echo '{"result":{"pane":{"pane_id":"w9:p3"}}}' ;;
   "pane rename") echo '{}' ;;
@@ -144,7 +145,7 @@ test('--dry-run prints the commands and changes nothing', () => {
   assert.match(r.out, /dry-run: herdr tab create/);
   assert.match(r.out, /dry-run: herdr agent start dry --kind claude --pane PANE/);
   assert.match(r.out, /dry-run: herdr agent prompt dry p/);
-  assert.deepEqual(r.calls.map(c => c.slice(0, 2).join(' ')), ['agent list']);
+  assert.deepEqual(r.calls.map(c => c.slice(0, 2).join(' ')), ['agent list', 'tab list']);
 });
 
 test('control characters are stripped from the label', () => {
@@ -162,4 +163,33 @@ test('a forced backend name that is a path is refused, not sourced', () => {
   const r = run([], { SPAWN_TAB_BACKEND: relative(backends, join(dir, 'evil')) });
   assert.equal(r.code, 3);
   assert.equal(existsSync(marker), false);
+});
+
+const TABS = '[{"tab_id":"w2:t7","label":"F2 Expert Page","agent_status":"working"},{"tab_id":"w2:t8","label":null}]';
+
+test('a tab already open with the same label (any case) exits 5 and opens nothing', () => {
+  const r = run(['--label', 'F2 expert page', '--prompt', '/explain-diff expert --html 48'], { STUB_TABS: TABS });
+  assert.equal(r.code, 5);
+  assert.match(r.err, /already open \(w2:t7, working\).*herdr tab focus w2:t7/);
+  assert.equal(sub(r.calls, 'tab', 'create').length + sub(r.calls, 'agent', 'start').length + sub(r.calls, 'agent', 'prompt').length, 0);
+});
+
+test('--force opens a second tab despite the same label', () => {
+  const r = run(['--force', '--label', 'F2 expert page'], { STUB_TABS: TABS, STUB_AGENTS: '[{"name":"f2-expert-page"}]' });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(sub(r.calls, 'tab', 'list').length, 0);
+  assert.equal(sub(r.calls, 'agent', 'start')[0][2], 'f2-expert-page-2');
+});
+
+test('a different label, or no label, is not a duplicate', () => {
+  assert.equal(run(['--label', 'F2 expert page v2'], { STUB_TABS: TABS }).code, 0);
+  const bare = run([], { STUB_TABS: TABS });
+  assert.equal(bare.code, 0, bare.err);
+  assert.equal(sub(bare.calls, 'tab', 'list').length, 0);
+});
+
+test('--dry-run still reports a duplicate', () => {
+  const r = run(['--dry-run', '--label', 'f2 EXPERT page'], { STUB_TABS: TABS });
+  assert.equal(r.code, 5);
+  assert.doesNotMatch(r.out, /dry-run:/);
 });
