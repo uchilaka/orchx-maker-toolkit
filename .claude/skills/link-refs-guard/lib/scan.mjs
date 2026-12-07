@@ -15,8 +15,9 @@ const MASKS = [
   // Inline code, with any run of backticks as the delimiter. A span closes on a run of
   // exactly the same length (CommonMark), and the lookarounds pin each run to its full
   // length: without them the engine retries every shorter run at every start, which is
-  // cubic in a long run of backticks.
-  /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g,
+  // cubic in a long run of backticks. A span never crosses a blank line, so one stray
+  // backtick can't hide the paragraphs after it.
+  /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g,
   // Markdown links, image links included: [text](url).
   /!?\[[^\]\n]*\]\([^)\n]*\)/g,
   // HTML anchors, text and all.

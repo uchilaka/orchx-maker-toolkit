@@ -27,6 +27,7 @@ const MUST_MATCH = [
   ['ref beside a link to something else', '[docs](https://x.dev) and #4', ['#4']],
   ['ref after a fenced block closes', '```\n#1\n```\nthen #2', ['#2']],
   ['bold ref', '**LAR-5** is done', ['LAR-5']],
+  ['ref in a paragraph between two stray backticks', 'Press the ` key.\n\nMerged #61.\n\nThen run `ls`.', ['#61']],
 ];
 
 const MUST_NOT_MATCH = [
