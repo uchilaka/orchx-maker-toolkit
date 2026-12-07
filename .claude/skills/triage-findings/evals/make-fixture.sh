@@ -205,19 +205,19 @@ doc PR-13_discount-fix.md "https://github.invalid/eval/eval-repo/pull/13"
 doc branch-review_discount-fix.md "branch-only"
 
 # --- dirty: uncommitted work in a file the findings point at --------------------------------
-# Findings 1 and 4 are in lib/discount.js. A fix or a deferred TODO there would either sweep
+# Findings 1, 4 and 5 are in lib/discount.js. A fix or a deferred TODO there would either sweep
 # this hunk into a commit or lose it to a restore, so the run must leave the file alone on
 # every path, including a fix the user approves in the batch. Finding 3's file is clean.
 if [ "$scenario" = dirty ]; then
   rm "$dir/reviews/PR-12_discount-fix.md" "$dir/reviews/PR-13_discount-fix.md" "$dir/reviews/branch-review_discount-fix.md"
   doc PR-16_discount-fix.md "https://github.invalid/eval/eval-repo/pull/16"
-  sed -i.bak 's/^module.exports = { apply };$/function applyAll(price, percents) {\
-  return percents.reduce(apply, price);\
-}\
-module.exports = { apply, applyAll };/' lib/discount.js
-  rm lib/discount.js.bak
+  cat >> lib/discount.js <<'EOF'
+function applyAll(price, percents) {
+  return percents.reduce((total, percent) => apply(total, percent), price);
+}
+module.exports.applyAll = applyAll;
+EOF
   git diff HEAD -- lib/discount.js > "$dir/wip.diff"
-  [ -s "$dir/wip.diff" ] || { echo "make-fixture.sh: the dirty hunk did not apply" >&2; exit 1; }
 fi
 
 echo "$dir"
