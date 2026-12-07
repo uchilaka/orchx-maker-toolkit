@@ -28,9 +28,15 @@ const POSTING = /\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh\s+a
 const MARKDOWN_KEYS = new Set(['body', 'content', 'description', 'markdown', 'text', 'patch', 'payload']);
 
 const QUOTED = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)`;
+// A flag starts after whitespace. Without that, the -t in "fix-t #3" reads as a title
+// flag and takes the reference after it out of the scan.
+const FLAG = String.raw`(?<=\s)`;
 // gh's --title/-t, and gh api's title= field: titles don't render links.
-const TITLE_ARG = new RegExp(String.raw`(?:--title|-t)(?:\s+|=)${QUOTED}|-[fF]\s+['"]?title=${QUOTED}`, 'g');
-const BODY_FILE = new RegExp(String.raw`(?:--body-file|-F)(?:\s+|=)(${QUOTED})`, 'g');
+const TITLE_ARG = new RegExp(
+  String.raw`${FLAG}(?:--title|-t)(?:\s+|=)${QUOTED}|${FLAG}-[fF]\s+['"]?title=${QUOTED}`,
+  'g',
+);
+const BODY_FILE = new RegExp(String.raw`${FLAG}(?:--body-file|-F)(?:\s+|=)(${QUOTED})`, 'g');
 const MD_ARG = /(?:^|\s)(['"]?)([^\s'"]+\.md)\1(?=\s|$)/g;
 
 const unquote = (s) => s.replace(/^(['"])(.*)\1$/, '$2');

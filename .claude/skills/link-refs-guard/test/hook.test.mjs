@@ -67,6 +67,17 @@ test('gh pr create with linked refs passes, and its title is not scanned', () =>
   assert.strictEqual(r.status, 0, r.stderr);
 });
 
+test('a -t glued to a word in the body is not taken for the title flag', () => {
+  const r = bash('gh pr comment 1 --body "use the fix-t #3"');
+  assert.strictEqual(r.status, 2);
+  assert.match(r.stderr, /#3/);
+});
+
+test('the short -t title flag is not scanned', () => {
+  const r = bash('gh pr create -t "LAR-9: fix it" --body ok');
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
 test('a heredoc body is scanned', () => {
   const r = bash("gh pr create --title 'x' --body \"$(cat <<'EOF'\nSee LAR-9\nEOF\n)\"");
   assert.strictEqual(r.status, 2);
