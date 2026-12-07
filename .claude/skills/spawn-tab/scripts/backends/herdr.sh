@@ -73,11 +73,15 @@ backend_spawn() {
   # blocked: never answer it from here, since trusting a folder is the
   # user's call.
   herdr_start_cmd "$pane"
-  local tries=$(( ${SPAWN_TAB_BUSY_WAIT:-10} * 2 )) started=0
-  while :; do
-    if start_out="$("${start[@]}" 2>&1)"; then started=1; break; fi
-    grep -q '"agent_pane_busy"' <<<"$start_out" && [[ $tries -gt 0 ]] || break
-    tries=$((tries - 1)); sleep 0.5
+  local tries=$(( ${SPAWN_TAB_BUSY_WAIT:-10} * 2 )) started=0 waiting=1
+  while [[ $waiting -eq 1 ]]; do
+    if start_out="$("${start[@]}" 2>&1)"; then
+      started=1; waiting=0
+    elif grep -q '"agent_pane_busy"' <<<"$start_out" && [[ $tries -gt 0 ]]; then
+      tries=$((tries - 1)); sleep 0.5
+    else
+      waiting=0
+    fi
   done
   if [[ $started -eq 0 ]]; then
     if grep -q '"agent_not_ready"' <<<"$start_out"; then
