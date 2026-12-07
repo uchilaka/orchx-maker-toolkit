@@ -36,7 +36,7 @@ const unquote = (v) => v.replace(/^(['"])(.*)\1$/, '$2');
 export function parseConfig(text) {
   const config = { trackers: {}, stop_max_blocks: DEFAULTS.stop_max_blocks };
   let inTrackers = false;
-  for (const raw of text.split('\n')) {
+  for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/\s+#.*$/, '').replace(/^#.*$/, '');
     if (!line.trim()) continue;
     const m = line.match(/^(\s*)([\w-]+):\s*(.*)$/);
