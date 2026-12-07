@@ -122,7 +122,7 @@ ${CLOSE}
   return html.slice(0, end) + scripts + html.slice(end);
 }
 
-async function loadMermaid() {
+export async function loadMermaid() {
   const file = join(browseDir(), 'mermaid-loader.mjs');
   return existsSync(file) ? import(pathToFileURL(file).href) : null;
 }

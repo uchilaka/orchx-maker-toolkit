@@ -22,12 +22,14 @@
 //   - the page is visual: at least one diagram, and one in #how
 //   - mermaid blocks have no raw "<" (it ends the block in HTML), and a page
 //     with mermaid blocks carries the runtime `share.mjs mermaid` inlines:
-//     nothing else draws them, so without it they show as source text
+//     nothing else draws them, so without it they show as source text. The
+//     runtime must be exactly what share.mjs writes today, so a page can't
+//     ship an older mermaid, or one loaded without its integrity hash
 //   - scripts load only from the artifact CDN allowlist
 //   - no secret-looking value copied from the diff
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { inlinedMermaid, mermaidBlocks } from './share.mjs';
+import { inlinedMermaid, inlineMermaid, loadMermaid, mermaidBlocks } from './share.mjs';
 
 const MODES = ['summary', 'teach-me', 'expert'];
 const EXPERT_SECTIONS = ['intent', 'delta', 'impact', 'focus', 'questions'];
@@ -60,7 +62,13 @@ const tableRows = (html, cls) => {
     .filter((cells) => cells.length > 0);
 };
 
-export function check(page) {
+// What share.mjs writes, loosely: used only when the browse skill, which holds the
+// real pin, isn't installed to compare against.
+const PINNED_LOADER = /<script async src="https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\/mermaid\.min\.js" integrity="sha384-[A-Za-z0-9+\/]{64}" crossorigin="anonymous"/;
+
+// `loader` is browse/mermaid-loader.mjs (share.mjs's loadMermaid()), or null/undefined
+// when the browse skill isn't installed.
+export function check(page, loader) {
   const problems = [];
   // Comments (the template's own instructions among them) aren't page content.
   const html = page.replace(/<!--[\s\S]*?-->/g, '');
@@ -120,10 +128,17 @@ export function check(page) {
   for (const src of blocks) {
     if (src.includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${src.trim().slice(0, 40)})`);
   }
-  // Both halves: the runtime that draws, and the script that fetches mermaid for it.
-  const inlined = inlinedMermaid(page) || '';
-  const loader = inlined.includes('window.mermaidRuntime') && /\/npm\/mermaid@\d/.test(inlined);
-  if (blocks.length && !loader) problems.push(`${blocks.length} mermaid block${blocks.length === 1 ? '' : 's'} but no mermaid loader, so they'd show as source text: run share.mjs mermaid <page.html>`);
+  const inlined = inlinedMermaid(page);
+  // With the pin to hand, the page must be what `share.mjs mermaid` would leave: that
+  // one comparison catches a missing half, an old pin and a hand-edited loader.
+  const current = !inlined ? blocks.length === 0
+    : loader ? inlineMermaid(page, loader) === page
+    : inlined.includes('window.mermaidRuntime = function') && PINNED_LOADER.test(inlined);
+  if (blocks.length && !inlined) problems.push(`${blocks.length} mermaid block${blocks.length === 1 ? '' : 's'} but no mermaid loader, so they'd show as source text: run share.mjs mermaid <page.html>`);
+  else if (!current) problems.push('the inlined mermaid runtime isn\'t what share.mjs writes (an older pin, a missing part, or a hand edit): run share.mjs mermaid <page.html> again');
+  // Mermaid from anywhere else skips the pin and its integrity hash.
+  const outside = (inlined ? page.replace(inlined, '') : page).replace(/<!--[\s\S]*?-->/g, '');
+  if (/<script\b[^>]*\bsrc=["'][^"']*\/mermaid@/.test(outside)) problems.push('a script loads mermaid outside the inlined runtime, without its pin: remove it and run share.mjs mermaid <page.html>');
 
   for (const m of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
     if (!SCRIPT_HOSTS.some((h) => m[1].startsWith(h))) problems.push(`script from ${m[1]} is blocked in artifacts`);
@@ -179,7 +194,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!file || process.argv.length > 3) { console.error('usage: check-page.mjs <page.html>'); process.exit(2); }
   let html;
   try { html = readFileSync(file, 'utf8'); } catch (e) { console.error(`can't read ${file}: ${e.message}`); process.exit(2); }
-  const { problems, counts } = check(html);
+  const { problems, counts } = check(html, await loadMermaid());
   if (problems.length) { for (const p of problems) console.log(p); process.exit(1); }
   console.log(`ok: ${counts.questions} questions, ${counts.changes} changes, ${counts.diagrams} diagrams`);
 }

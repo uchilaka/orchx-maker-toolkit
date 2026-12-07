@@ -51,7 +51,7 @@ const withQuiz = (html, edit) => {
   const q = quizOf(html); edit(q);
   return html.replace(/(id="quiz-data"[^>]*>)[\s\S]*?(<\/script>)/, (_, a, b) => `${a}\n${JSON.stringify(q, null, 2)}\n${b}`);
 };
-const problemsOf = (html) => check(html).problems;
+const problemsOf = (html) => check(html, MERMAID).problems;
 const expectProblem = (html, re) => {
   const p = problemsOf(html);
   assert.ok(p.some((x) => re.test(x)), `expected a problem matching ${re}, got:\n${p.join('\n') || '(none)'}`);
@@ -219,6 +219,35 @@ test('mermaid: blocks with no loader are caught, since they would show as raw te
   // A page with no mermaid blocks needs no loader.
   const noBlocks = bare.replace(/<pre class="mermaid">[\s\S]*?<\/pre>/g, '<svg></svg>');
   assert.ok(!problemsOf(noBlocks).some((x) => /loader/.test(x)));
+});
+
+test('mermaid: the inlined runtime must be exactly what share.mjs writes', () => {
+  const stale = /inlined mermaid runtime isn't what share\.mjs writes/;
+  const loaderTag = /<script async src="[^"]*mermaid[^"]*"[^>]*><\/script>\n/;
+  assert.match(PAGE, loaderTag);
+  // Each half missing on its own, an older pin, and a loader without its hash.
+  const broken = {
+    'no loader tag': PAGE.replace(loaderTag, ''),
+    'no runtime': PAGE.replace(/window\.mermaidRuntime = function[\s\S]*?\n};\n/, ''),
+    'older pin': PAGE.replace(MERMAID.MERMAID_URL, MERMAID.MERMAID_URL.replace(/@[\d.]+\//, '@11.4.1/')),
+    'no integrity': PAGE.replace(/ integrity="[^"]*"/, ''),
+  };
+  for (const [what, html] of Object.entries(broken)) {
+    assert.notEqual(html, PAGE, what);
+    expectProblem(html, stale);
+  }
+  // Without the browse skill there's no pin to compare with: the shape is checked.
+  const shapeOf = (html) => check(html).problems.filter((x) => stale.test(x)).length;
+  assert.equal(shapeOf(PAGE), 0);
+  assert.equal(shapeOf(broken['no loader tag']), 1);
+  assert.equal(shapeOf(broken['no runtime']), 1);
+  assert.equal(shapeOf(broken['no integrity']), 1);
+});
+
+test('mermaid: a second copy loaded outside the inlined runtime is refused', () => {
+  const stray = '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>';
+  expectProblem(PAGE.replace('<script>', `${stray}<script>`), /loads mermaid outside the inlined runtime/);
+  assert.deepStrictEqual(problemsOf(PAGE.replace('<script>', `<!-- ${stray} --><script>`)), []);
 });
 
 test('scripts: only allowlisted hosts', () => {
