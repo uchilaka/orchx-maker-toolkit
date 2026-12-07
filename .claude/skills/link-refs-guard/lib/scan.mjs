@@ -10,8 +10,10 @@
 // like LAR-601/slug, file names like LAR-601_PR-61.md, owner/repo#12).
 
 const MASKS = [
-  // Fenced code: ``` or ~~~ to the matching closing fence, or to the end when unclosed.
-  /^(```|~~~)[^\n]*\n[\s\S]*?(?:^\1[^\n]*$|(?![\s\S]))/gm,
+  // Fenced code: a run of 3+ backticks or tildes, to a closing run of the same character
+  // at least as long, or to the end when unclosed. Taking the whole run is what lets a
+  // ```` fence wrap a ``` example without the inner fence closing it.
+  /^((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^\1\2*[ \t]*$|(?![\s\S]))/gm,
   // Inline code, with any run of backticks as the delimiter. A span closes on a run of
   // exactly the same length (CommonMark), and the lookarounds pin each run to its full
   // length: without them the engine retries every shorter run at every start, which is
