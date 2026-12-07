@@ -195,6 +195,7 @@ describe("inlineMermaid", () => {
   });
 
   // Runs the inlined script in a stub DOM and reads back the theme mermaid was given.
+  // TODO(LAR-726): record dispatched events and assert explain-diff:mermaid-rendered.
   function boot({ attr, systemDark }) {
     const inline = scripts(inlineMermaid(PAGE))[0].replace(/^<script[^>]*>|<\/script>$/g, "");
     const themes = [];

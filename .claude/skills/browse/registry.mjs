@@ -56,6 +56,7 @@ export function removeEntry(port, pid) {
 // files on disk, since node never reloads a module it has already loaded.
 // SERVER_FILES must name every local file serve-md.mjs imports or reads: one left
 // out can change without the server ever being restarted.
+// TODO(LAR-726): test that codeVersion() changes when each listed file does.
 export const SERVER_FILES = ["serve-md.mjs", "registry.mjs", "mermaid-loader.mjs", "mermaid-runtime.js"];
 
 export function codeVersion() {
