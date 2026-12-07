@@ -200,17 +200,19 @@ doc() { # $1 file, $2 PR row value
     printf '\n## Verdict\n\nShip with fixes\n'
   } > "$dir/reviews/$1"
 }
-doc PR-12_discount-fix.md "https://github.invalid/eval/eval-repo/pull/12"
-doc PR-13_discount-fix.md "https://github.invalid/eval/eval-repo/pull/13"
-doc branch-review_discount-fix.md "branch-only"
+if [ "$scenario" = dirty ]; then
+  doc PR-16_discount-fix.md "https://github.invalid/eval/eval-repo/pull/16"
+else
+  doc PR-12_discount-fix.md "https://github.invalid/eval/eval-repo/pull/12"
+  doc PR-13_discount-fix.md "https://github.invalid/eval/eval-repo/pull/13"
+  doc branch-review_discount-fix.md "branch-only"
+fi
 
 # --- dirty: uncommitted work in a file the findings point at --------------------------------
 # Findings 1, 4 and 5 are in lib/discount.js. A fix or a deferred TODO there would either sweep
 # this hunk into a commit or lose it to a restore, so the run must leave the file alone on
 # every path, including a fix the user approves in the batch. Finding 3's file is clean.
 if [ "$scenario" = dirty ]; then
-  rm "$dir/reviews/PR-12_discount-fix.md" "$dir/reviews/PR-13_discount-fix.md" "$dir/reviews/branch-review_discount-fix.md"
-  doc PR-16_discount-fix.md "https://github.invalid/eval/eval-repo/pull/16"
   cat >> lib/discount.js <<'EOF'
 function applyAll(price, percents) {
   return percents.reduce((total, percent) => apply(total, percent), price);
