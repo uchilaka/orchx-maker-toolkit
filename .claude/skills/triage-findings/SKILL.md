@@ -34,6 +34,8 @@ Send every non-praise finding, with its location, severity and description, plus
 
 If the doc already has **Triage** lines (a re-run), skip findings that already carry `Fixed in <sha>`, a ticket, or a dismissal, and say how many were skipped. Findings marked `needs attention` are triaged again.
 
+<!-- TODO(LAR-721): a re-run turns an unvalidated commit's `needs attention` into "already fixed at HEAD", which opens the ship-check gate unvalidated. -->
+
 <!-- TODO(LAR-606): check a Fixed-in SHA is an ancestor of HEAD before skipping it. -->
 
 ## Step 2: Decide the mode
@@ -100,6 +102,8 @@ Then for each VALID finding that 4b didn't hold, one at a time. When one finding
 3. **Validate** with the same checks.
 4. **Passes:** commit that fix alone, staging only the files it touched. Follow the repo's commit-message convention and name the finding and the review doc in the body. Then write the finding's **Triage** line straight away, with its SHA (Step 6 format).
 5. **Fails:** try a different fix that still touches only the finding's file and its tests. Stop after 3 failed attempts, or sooner when no such fix is left (say which ones you ruled out and why). Then restore the touched files to `HEAD` (`git restore <files>`; they were clean before, so nothing of the user's is lost), write the finding's `needs attention` **Triage** line straight away (Step 6 format), and move on. Eval 4 covers this path.
+
+<!-- TODO(LAR-722): `git restore` fails on a file the attempt created and then reverts nothing; restore tracked files and delete created ones separately. -->
 
 ## Step 5: The user's batch
 
