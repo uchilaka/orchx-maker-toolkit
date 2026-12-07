@@ -20,7 +20,9 @@
 //     exists on the page, and the right answer not always in the same slot
 //   - every change card is tested by at least one question
 //   - the page is visual: at least one diagram, and one in #how
-//   - mermaid blocks have no raw "<" (it ends the block in HTML)
+//   - mermaid blocks have no raw "<" (it ends the block in HTML), and a page
+//     with mermaid blocks carries the runtime `share.mjs mermaid` inlines:
+//     nothing else draws them, so without it they show as source text
 //   - scripts load only from the artifact CDN allowlist
 //   - no secret-looking value copied from the diff
 import { readFileSync } from 'node:fs';
@@ -113,9 +115,14 @@ export function check(page) {
     });
   }
 
-  for (const m of html.matchAll(/<pre\b[^>]*\bclass="[^"]*\bmermaid\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/g)) {
+  const blocks = [...html.matchAll(/<pre\b[^>]*\bclass="[^"]*\bmermaid\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/g)];
+  for (const m of blocks) {
     if (m[1].includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${m[1].trim().slice(0, 40)})`);
   }
+  // Both halves: the runtime that draws, and the script that fetches mermaid for it.
+  const inlined = [...html.matchAll(/<script\b[^>]*\bdata-explain-diff-mermaid\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[0]).join('');
+  const loader = inlined.includes('window.mermaidRuntime') && /\/npm\/mermaid@\d/.test(inlined);
+  if (blocks.length && !loader) problems.push(`${blocks.length} mermaid block${blocks.length === 1 ? '' : 's'} but no mermaid loader, so they'd show as source text: run share.mjs mermaid <page.html>`);
 
   for (const m of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
     if (!SCRIPT_HOSTS.some((h) => m[1].startsWith(h))) problems.push(`script from ${m[1]} is blocked in artifacts`);

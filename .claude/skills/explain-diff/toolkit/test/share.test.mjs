@@ -7,7 +7,11 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync } fro
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pageKey, pagePath } from "../scripts/share.mjs";
+import vm from "node:vm";
+import { pageKey, pagePath, inlineMermaid as inline } from "../scripts/share.mjs";
+import * as MERMAID from "../../../browse/mermaid-loader.mjs";
+
+const inlineMermaid = (html) => inline(html, MERMAID);
 
 const SHARE = join(dirname(fileURLToPath(import.meta.url)), "../scripts/share.mjs");
 const tmp = () => mkdtempSync(join(tmpdir(), "explain-diff-"));
@@ -119,5 +123,126 @@ describe("CLI", () => {
     const r = run(["local", "/p/page.html"], { EXPLAIN_DIFF_BROWSE_DIR: join(tmp(), "nope") });
     assert.equal(r.status, 0);
     assert.equal(r.stdout.trim(), "page: /p/page.html");
+  });
+});
+
+// The diagram runtime is /browse's mermaid-runtime.js, inlined so a published page
+// renders its own diagrams. Its redraw rules are tested in browse/test/render.test.mjs;
+// these cover the inlining and explain-diff's own theme rule.
+describe("inlineMermaid", () => {
+  const PAGE = '<html><body>\n<pre class="mermaid">flowchart LR\n  A --> B</pre>\n</body></html>\n';
+  const scripts = (html) => html.match(/<script\b[^>]*\bdata-explain-diff-mermaid\b[^>]*>[\s\S]*?<\/script>/g) || [];
+
+  test("adds the runtime and a pinned loader before </body>", () => {
+    const out = inlineMermaid(PAGE);
+    assert.equal(scripts(out).length, 2);
+    assert.match(out, /window\.mermaidRuntime = function/);
+    assert.match(out, /https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\//);
+    assert.match(out, /window\.explainDiffMermaid\(/);
+    assert.ok(out.indexOf("data-explain-diff-mermaid") > out.indexOf("</pre>"));
+    assert.ok(out.trimEnd().endsWith("</body></html>"));
+  });
+
+  test("is idempotent: a second pass replaces the block instead of adding another", () => {
+    const once = inlineMermaid(PAGE);
+    assert.equal(inlineMermaid(once), once);
+  });
+
+  test("a page with no mermaid block gets nothing, and loses a stale block", () => {
+    const plain = "<html><body><p>x</p></body></html>";
+    assert.equal(inlineMermaid(plain), plain);
+    const stale = inlineMermaid(PAGE).replace(/<pre class="mermaid">[\s\S]*?<\/pre>\n/, "");
+    assert.equal(scripts(inlineMermaid(stale)).length, 0);
+  });
+
+  test("without the browse skill's module, only a page with diagrams is refused", () => {
+    assert.throws(() => inline(PAGE, null), /browse skill.*inline SVG/);
+    assert.equal(inline("<html><body></body></html>", null), "<html><body></body></html>");
+  });
+
+  test("a page with no </body> is refused rather than left without a loader", () => {
+    assert.throws(() => inlineMermaid('<pre class="mermaid">flowchart LR</pre>'), /no <\/body>/);
+  });
+
+  // Runs the inlined script in a stub DOM and reads back the theme mermaid was given.
+  function boot({ attr, systemDark }) {
+    const inline = scripts(inlineMermaid(PAGE))[0].replace(/^<script[^>]*>|<\/script>$/g, "");
+    const themes = [];
+    const listeners = [];
+    let observed;
+    const state = { attr, systemDark };
+    const mermaid = { initialize: (cfg) => themes.push(cfg.theme), run: () => Promise.resolve() };
+    const window = {
+      dispatchEvent() {},
+      matchMedia: (q) => ({
+        get matches() { return q === "(prefers-color-scheme: dark)" && state.systemDark; },
+        addEventListener: (type, cb) => listeners.push(cb),
+      }),
+    };
+    const document = {
+      documentElement: { getAttribute: (n) => (n === "data-theme" ? state.attr : null) },
+      querySelectorAll: () => [],
+    };
+    class MutationObserver {
+      constructor(cb) { this.cb = cb; }
+      observe(target, opts) { observed = { opts, cb: this.cb }; }
+    }
+    class CustomEvent { constructor(type) { this.type = type; } }
+    vm.runInNewContext(inline, { window, document, MutationObserver, CustomEvent, console });
+    return { themes, state, listeners, observed: () => observed, start: () => window.explainDiffMermaid(mermaid) };
+  }
+
+  test("the theme is html[data-theme] when set, and the OS setting under System", async () => {
+    for (const [attr, systemDark, want] of [
+      ["dark", false, "dark"], ["light", true, "default"], [null, true, "dark"], [null, false, "default"],
+    ]) {
+      const t = boot({ attr, systemDark });
+      await t.start();
+      assert.deepEqual(t.themes, [want], `data-theme=${attr}, OS dark=${systemDark}`);
+    }
+  });
+
+  test("redraws on the theme switch and on an OS change", async () => {
+    const t = boot({ attr: null, systemDark: false });
+    await t.start();
+    assert.deepEqual([...t.observed().opts.attributeFilter], ["data-theme"]);
+    t.state.attr = "dark";
+    await t.observed().cb([]);
+    t.state.attr = null;
+    await t.observed().cb([]);
+    assert.equal(t.listeners.length, 1, "listens for prefers-color-scheme changes");
+    t.state.systemDark = true;
+    await t.listeners[0]();
+    assert.deepEqual(t.themes, ["default", "dark", "default", "dark"]);
+  });
+});
+
+describe("share.mjs mermaid", () => {
+  const PAGE = '<html><body>\n<pre class="mermaid">flowchart LR\n  A --> B</pre>\n</body></html>\n';
+  const run = (args, env = {}) => spawnSync(process.execPath, [SHARE, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
+
+  test("rewrites the page in place", () => {
+    const file = join(tmp(), "page.html");
+    writeFileSync(file, PAGE);
+    const r = run(["mermaid", file]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(readFileSync(file, "utf8"), /data-explain-diff-mermaid/);
+  });
+
+  test("without the browse skill, a page with diagrams fails with what to do; one without passes", () => {
+    const dir = tmp();
+    const file = join(dir, "page.html");
+    writeFileSync(file, PAGE);
+    const r = run(["mermaid", file], { EXPLAIN_DIFF_BROWSE_DIR: join(dir, "no-browse") });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /browse skill.*inline SVG/s);
+    assert.equal(readFileSync(file, "utf8"), PAGE);
+    writeFileSync(file, "<html><body></body></html>");
+    assert.equal(run(["mermaid", file], { EXPLAIN_DIFF_BROWSE_DIR: join(dir, "no-browse") }).status, 0);
+  });
+
+  test("usage and unreadable files exit 2", () => {
+    assert.equal(run(["mermaid"]).status, 2);
+    assert.equal(run(["mermaid", join(tmp(), "missing.html")]).status, 2);
   });
 });

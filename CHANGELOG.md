@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/explain-diff`:** vendored from [Chris-Graffagnino/explain-diff](https://github.com/Chris-Graffagnino/explain-diff) (MIT, by Chris Graffagnino) via `git subtree --squash` at upstream commit `fec8132`, so upstream updates can be pulled later. Listed in the `orchx-maker` plugin.
 - **`/triage-findings`:** the shared last step of `/pr-review` and `/live-code-review`. The `review-triage` agent recommends fix now, defer or dismiss for each finding in a saved `~/pr-reviews` doc. On your own work in progress, verified fix-now findings are applied, validated and committed one per fix, with `Fixed in <sha>` written back for `/pr-ship-check`; fixes that change a public interface or schema, or that can't be validated, are held for one batch decision. On anyone else's PR you decide everything in that batch first. It never pushes or posts, and ships the `review-triage` agent in its `agents/` folder. ([#48](https://github.com/uchilaka/orchx-maker-toolkit/pull/48))
 
+### Changed
+- **`/browse` and `/explain-diff` share one diagram runtime:** the code that draws mermaid diagrams and redraws them on a theme change moved out of `/browse`'s page shell into `browse/mermaid-runtime.js`, with the mermaid pin beside it in `browse/mermaid-loader.mjs`. `/browse` behaves as before. `share.mjs mermaid <page.html>` inlines the same runtime into an `/explain-diff` page, so its diagrams render wherever the page is opened or published and follow its Light / System / Dark switch; before, every diagram on those pages showed as source text. `check-page.mjs` now refuses a page with mermaid blocks and no runtime. Pages written earlier need one `share.mjs mermaid` run each.
+
 ## [0.11.0-alpha] - 2026-12-01
 
 ### Added

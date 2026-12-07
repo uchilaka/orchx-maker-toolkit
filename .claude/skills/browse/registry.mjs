@@ -54,11 +54,13 @@ export function removeEntry(port, pid) {
 // this folder. A running server reports the one it started with in /__health,
 // and browse-ctl.mjs restarts a server whose fingerprint no longer matches the
 // files on disk, since node never reloads a module it has already loaded.
-// The list must name every local file serve-md.mjs imports or reads: one left
+// SERVER_FILES must name every local file serve-md.mjs imports or reads: one left
 // out can change without the server ever being restarted.
+export const SERVER_FILES = ["serve-md.mjs", "registry.mjs", "mermaid-loader.mjs", "mermaid-runtime.js"];
+
 export function codeVersion() {
   const dir = dirname(fileURLToPath(import.meta.url));
   const hash = createHash("sha256");
-  for (const f of ["serve-md.mjs", "registry.mjs"]) hash.update(f + "\0").update(readFileSync(join(dir, f)));
+  for (const f of SERVER_FILES) hash.update(f + "\0").update(readFileSync(join(dir, f)));
   return hash.digest("hex").slice(0, 16);
 }

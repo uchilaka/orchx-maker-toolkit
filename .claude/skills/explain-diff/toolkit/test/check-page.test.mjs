@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../scripts/check-page.mjs';
+import { inlineMermaid } from '../scripts/share.mjs';
+import * as MERMAID from '../../../browse/mermaid-loader.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = readFileSync(path.join(SKILL, 'assets', 'template.html'), 'utf8');
@@ -31,10 +33,12 @@ function dropOtherModes(html, mode) {
 const MODES = ['summary', 'teach-me', 'expert'];
 // The template for one mode. By default also with its example content
 // accepted as real: a finished page. `placeholders` keeps the markers;
-// `otherBlocks` keeps blocks that belong to other modes.
+// `otherBlocks` keeps blocks that belong to other modes. The diagram runtime
+// is inlined the way `share.mjs mermaid` does it before the check.
 const build = (mode, { placeholders = false, otherBlocks = false } = {}) => {
   let h = otherBlocks ? TEMPLATE : dropOtherModes(TEMPLATE, mode);
   if (!placeholders) h = h.replace(/ data-placeholder/g, '');
+  h = inlineMermaid(h, MERMAID);
   return h.replace(/(<body\b[^>]*\bdata-mode=")[^"]*"/, `$1${mode}"`);
 };
 const PAGE = build('teach-me');
@@ -206,6 +210,15 @@ test('visual: a diagram, and one in #how', () => {
 
 test('mermaid: a raw < is caught', () => {
   expectProblem(PAGE.replace('A[Bash call] --> B[runs]', 'A[Bash call] --> B[<runs>]'), /raw "<"/);
+});
+
+test('mermaid: blocks with no loader are caught, since they would show as raw text', () => {
+  const bare = PAGE.replace(/<script\b[^>]*\bdata-explain-diff-mermaid\b[^>]*>[\s\S]*?<\/script>\n?/g, '');
+  assert.notEqual(bare, PAGE, 'the built page carries the inlined runtime');
+  expectProblem(bare, /^3 mermaid blocks but no mermaid loader.*share\.mjs mermaid/);
+  // A page with no mermaid blocks needs no loader.
+  const noBlocks = bare.replace(/<pre class="mermaid">[\s\S]*?<\/pre>/g, '<svg></svg>');
+  assert.ok(!problemsOf(noBlocks).some((x) => /loader/.test(x)));
 });
 
 test('scripts: only allowlisted hosts', () => {
