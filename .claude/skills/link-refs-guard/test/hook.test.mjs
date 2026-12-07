@@ -212,6 +212,24 @@ test('Stop: after stop_max_blocks blocks the reply goes through with a warning',
   assert.strictEqual(JSON.parse(stop(file).stdout).decision, 'block');
 });
 
+function setMaxBlocks(n) {
+  writeFileSync(env.LINK_REFS_GUARD_CONFIG, `stop_max_blocks: ${n}\n`);
+}
+
+test('Stop: stop_max_blocks: 0 never blocks, it only warns', () => {
+  setMaxBlocks(0);
+  const out = JSON.parse(stop(transcript(user('status?'), said('Merged #61.'))).stdout);
+  assert.strictEqual(out.decision, undefined);
+  assert.match(out.systemMessage, /#61/);
+});
+
+test('Stop: stop_max_blocks: 1 blocks once, then warns', () => {
+  setMaxBlocks(1);
+  const file = transcript(user('status?'), said('Merged #61.'));
+  assert.strictEqual(JSON.parse(stop(file).stdout).decision, 'block');
+  assert.strictEqual(JSON.parse(stop(file).stdout).decision, undefined);
+});
+
 test('Stop: a clean reply resets the block count', () => {
   const bad = transcript(user('status?'), said('Merged #61.'));
   stop(bad);
