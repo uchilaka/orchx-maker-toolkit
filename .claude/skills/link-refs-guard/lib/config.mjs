@@ -62,6 +62,7 @@ export function parseConfig(text) {
   const trackers = {};
   const linear = { workspace: '', teams: [] };
   let section = null; // top-level map being read: 'trackers', 'linear' or null
+  // After a bare `teams:`, `- LAR` items are teams, until the next key of any kind.
   let inTeams = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/\s+#.*$/, '').replace(/^#.*$/, '');
