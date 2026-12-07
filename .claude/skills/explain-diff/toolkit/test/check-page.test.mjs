@@ -208,6 +208,24 @@ test('mermaid: a raw < is caught', () => {
   expectProblem(PAGE.replace('A[Bash call] --> B[runs]', 'A[Bash call] --> B[<runs>]'), /raw "<"/);
 });
 
+test('mermaid: diagrams with no loader are caught', () => {
+  const noLoader = PAGE.replace(/<script type="module" id="mermaid-loader">[\s\S]*?<\/script>/, '');
+  assert.notStrictEqual(noLoader, PAGE, 'the template should carry the loader');
+  expectProblem(noLoader, /mermaid blocks but no mermaid loader/);
+});
+
+test('mermaid: the template pins a mermaid build and re-renders on a theme change', () => {
+  const loader = PAGE.match(/<script type="module" id="mermaid-loader">([\s\S]*?)<\/script>/)[1];
+  assert.match(loader, /https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\//);
+  assert.match(loader, /prefers-color-scheme: dark/);
+  assert.match(loader, /MutationObserver/);
+  assert.match(loader, /data-theme/);
+});
+
+test('scripts: an inline module import from an unlisted host is caught', () => {
+  expectProblem(PAGE.replace('<script>', '<script type="module">import x from "https://esm.sh/x.js";</script><script>'), /blocked in artifacts/);
+});
+
 test('scripts: only allowlisted hosts', () => {
   expectProblem(PAGE.replace('<script>', '<script src="https://esm.sh/x.js"></script><script>'), /blocked in artifacts/);
   assert.deepStrictEqual(problemsOf(PAGE.replace('<script>', '<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script><script>')), []);

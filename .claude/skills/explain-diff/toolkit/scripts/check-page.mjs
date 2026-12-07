@@ -20,8 +20,10 @@
 //     exists on the page, and the right answer not always in the same slot
 //   - every change card is tested by at least one question
 //   - the page is visual: at least one diagram, and one in #how
-//   - mermaid blocks have no raw "<" (it ends the block in HTML)
-//   - scripts load only from the artifact CDN allowlist
+//   - mermaid blocks have no raw "<" (it ends the block in HTML), and a page
+//     with any imports mermaid itself: nothing that opens it loads mermaid
+//   - scripts load only from the artifact CDN allowlist, whether by src or
+//     by an import inside an inline script
 //   - no secret-looking value copied from the diff
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -113,12 +115,20 @@ export function check(page) {
     });
   }
 
-  for (const m of html.matchAll(/<pre\b[^>]*\bclass="[^"]*\bmermaid\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/g)) {
+  const mermaidBlocks = [...html.matchAll(/<pre\b[^>]*\bclass="[^"]*\bmermaid\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/g)];
+  for (const m of mermaidBlocks) {
     if (m[1].includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${m[1].trim().slice(0, 40)})`);
   }
 
-  for (const m of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
-    if (!SCRIPT_HOSTS.some((h) => m[1].startsWith(h))) problems.push(`script from ${m[1]} is blocked in artifacts`);
+  const scriptUrls = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
+  for (const s of html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) {
+    for (const m of s[1].matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](https?:\/\/[^"']+)["']/g)) scriptUrls.push(m[1]);
+  }
+  for (const url of scriptUrls) {
+    if (!SCRIPT_HOSTS.some((h) => url.startsWith(h))) problems.push(`script from ${url} is blocked in artifacts`);
+  }
+  if (mermaidBlocks.length && !scriptUrls.some((u) => /\/npm\/mermaid@/.test(u))) {
+    problems.push('the page has mermaid blocks but no mermaid loader; keep the template\'s mermaid-loader script');
   }
 
   for (const [re, what] of SECRETS) {
