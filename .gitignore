@@ -34,6 +34,7 @@ coverage/
 !.claude/skills/pick-model
 !.claude/skills/agentic-backlog-worker
 !.claude/skills/hand-off
+!.claude/skills/spawn-tab
 !.claude/skills/live-code-review
 !.claude/skills/pr-review
 !.claude/skills/triage-findings
