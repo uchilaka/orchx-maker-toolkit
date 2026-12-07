@@ -138,7 +138,8 @@ This skill owns the **Triage** line format. Every triaged finding in the doc end
 |---|---|
 | Fixed | ``Fix now — <reason> — Fixed in `<sha>` `` |
 | Fixed by an earlier commit in this run | ``Fix now — <reason> — Fixed in `<earlier sha>` (with <finding>)`` |
-| Failed after at most 3 attempts (sooner once no in-bounds fix is left), committed unvalidated, or approved but not applied because its file has uncommitted changes | `Fix now — <reason> — needs attention: <what was tried and what failed, or the file and its uncommitted changes>` |
+| Failed after at most 3 attempts (sooner once no in-bounds fix is left), or committed unvalidated | `Fix now — <reason> — needs attention: <what was tried, what failed>` |
+| Approved, but its file has uncommitted changes | `Fix now — <reason> — needs attention: <file> has uncommitted changes; commit or stash them, then run again`. Name the file only: never quote the uncommitted work, since this line can be posted to the PR |
 | ALREADY-FIXED in 4a | `Dismissed — already fixed at HEAD: <quoted line>` |
 | INVALID in 4a | `Dismissed — invalid: <evidence>` |
 | Deferred | `Deferred — <reason>`, plus a `**Ticket**: [<ISSUE-ID>](<url>)` line under it |
