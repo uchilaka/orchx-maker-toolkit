@@ -83,6 +83,11 @@ test('a gh api title field quoted as a whole is not scanned', () => {
   assert.strictEqual(r.status, 0, r.stderr);
 });
 
+test('a single-quoted title with an escaped apostrophe is not scanned', () => {
+  const r = bash("gh pr create --title 'Don'\\''t break LAR-9' --body ok");
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
 test('a heredoc body is scanned', () => {
   const r = bash("gh pr create --title 'x' --body \"$(cat <<'EOF'\nSee LAR-9\nEOF\n)\"");
   assert.strictEqual(r.status, 2);

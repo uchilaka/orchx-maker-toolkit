@@ -27,7 +27,9 @@ const POSTING = /\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh\s+a
 // plain fields where a link can't render, so an id there is correct as it is.
 const MARKDOWN_KEYS = new Set(['body', 'content', 'description', 'markdown', 'text', 'patch', 'payload']);
 
-const QUOTED = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)`;
+// One shell word: quoted and bare pieces run together, as in 'Don'\''t stop', where the
+// shell joins three pieces into one argument.
+const QUOTED = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s'"\\])+`;
 // A flag starts after whitespace. Without that, the -t in "fix-t #3" reads as a title
 // flag and takes the reference after it out of the scan.
 const FLAG = String.raw`(?<=\s)`;
