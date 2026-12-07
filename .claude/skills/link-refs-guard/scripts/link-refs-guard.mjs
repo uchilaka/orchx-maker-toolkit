@@ -31,9 +31,12 @@ const QUOTED = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)`;
 // A flag starts after whitespace. Without that, the -t in "fix-t #3" reads as a title
 // flag and takes the reference after it out of the scan.
 const FLAG = String.raw`(?<=\s)`;
-// gh's --title/-t, and gh api's title= field: titles don't render links.
+// gh's --title/-t, and gh api's title= field: titles don't render links. The field is
+// quoted either as a whole (-f 'title=a b') or after the key (-f title='a b').
 const TITLE_ARG = new RegExp(
-  String.raw`${FLAG}(?:--title|-t)(?:\s+|=)${QUOTED}|${FLAG}-[fF]\s+['"]?title=${QUOTED}`,
+  String.raw`${FLAG}(?:--title|-t)(?:\s+|=)${QUOTED}`
+    + String.raw`|${FLAG}-[fF]\s+(['"])title=[\s\S]*?\1`
+    + String.raw`|${FLAG}-[fF]\s+title=${QUOTED}`,
   'g',
 );
 const BODY_FILE = new RegExp(String.raw`${FLAG}(?:--body-file|-F)(?:\s+|=)(${QUOTED})`, 'g');

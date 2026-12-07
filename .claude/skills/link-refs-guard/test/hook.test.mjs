@@ -78,6 +78,11 @@ test('the short -t title flag is not scanned', () => {
   assert.strictEqual(r.status, 0, r.stderr);
 });
 
+test('a gh api title field quoted as a whole is not scanned', () => {
+  const r = bash("gh api -f 'title=Fix LAR-9' -f body=ok repos/acme/widgets/issues");
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
 test('a heredoc body is scanned', () => {
   const r = bash("gh pr create --title 'x' --body \"$(cat <<'EOF'\nSee LAR-9\nEOF\n)\"");
   assert.strictEqual(r.status, 2);
