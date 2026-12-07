@@ -16,6 +16,8 @@ const CONFIG = {
 };
 const refs = (text, config = CONFIG) => findBareRefs(text, config).map((r) => r.ref);
 
+// TODO(LAR-716): the html-anchor mask, the / in the PR lookbehind and the ticket
+// lookahead each survive removal; add the cases that pin them.
 const MUST_MATCH = [
   ['bare PR number', 'Fixed in #32.', ['#32']],
   ['PR number at line start', '#7 is the one', ['#7']],

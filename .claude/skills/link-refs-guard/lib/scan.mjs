@@ -9,6 +9,8 @@
 // SHA-256), and anything glued to a word, slash or hyphen is left alone (branch names
 // like LAR-601/slug, file names like LAR-601_PR-61.md, owner/repo#12).
 
+// TODO(LAR-716): the link and anchor masks are quadratic on 100k+ chars of unclosed
+// "[x](" or "<a". Cap the length scanned and set a timeout on each hook.
 const MASKS = [
   // Fenced code: a run of 3+ backticks or tildes, to a closing run of the same character
   // at least as long, or to the end when unclosed. Taking the whole run is what lets a
@@ -44,6 +46,8 @@ function mask(text) {
 // Not after a word character, & (an HTML entity), / (owner/repo#12) or another # (##12
 // isn't a reference), and not followed by a word character or hyphen, so #123abc and
 // #12-foo aren't PR numbers.
+// TODO(LAR-716): an ordinal in prose ("go with option #2") matches too. Decide whether
+// to exempt it or record it in SKILL.md as a known false positive.
 const PR = /(?<![\w&/#])#(\d+)(?![\w-])/g;
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

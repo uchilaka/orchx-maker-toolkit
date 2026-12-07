@@ -190,6 +190,8 @@ for (const key of ['title', 'name', 'issueId', 'summary']) {
   });
 }
 
+// TODO(LAR-718): assert the fail-open contract itself (exit 1, "nothing was checked" on
+// stderr), and cover an unknown mode, a corrupt transcript line and a missing origin.
 test('input that is not JSON fails open, without blocking', () => {
   const r = run('pre', 'not json');
   assert.notStrictEqual(r.status, 2);
@@ -197,6 +199,8 @@ test('input that is not JSON fails open, without blocking', () => {
 
 // --- Stop ---------------------------------------------------------------------------
 
+// TODO(LAR-718): prove the retry counter is per session, that a session id like ../x
+// stays inside the state dir, and that a corrupt counter file counts as zero.
 let transcripts = 0;
 function transcript(...entries) {
   const file = path.join(dir, `t${transcripts++}.jsonl`);

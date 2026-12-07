@@ -56,6 +56,8 @@ const MD_ARG = /(?:^|\s)(['"]?)([^\s'"]+\.md)\1(?=\s|$)/g;
 
 const unquote = (s) => s.replace(/^(['"])(.*)\1$/, '$2');
 
+// TODO(LAR-715): take the repo from --repo/-R or a gh api repos/<o>/<r>/ path before
+// the cwd's remote, and accept an ssh host alias or a trailing slash in the remote URL.
 function repoOf(cwd) {
   const r = spawnSync('git', ['-C', cwd || '.', 'remote', 'get-url', 'origin'], { encoding: 'utf8' });
   const m = (r.stdout || '').trim().match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/);
@@ -71,6 +73,9 @@ function readIfFile(file, cwd) {
   }
 }
 
+// TODO(LAR-715): tokenise the command and scan only what it posts. Today the whole
+// command is scanned, so a chained non-posting command can block it, and -F body=@file,
+// --input, gh pr close --comment and gh release --notes aren't read at all.
 function bashTexts(command, cwd) {
   if (!posts(command)) return [];
   const texts = [command.replace(TITLE_ARG, ' ')];
@@ -85,6 +90,8 @@ function bashTexts(command, cwd) {
   return texts;
 }
 
+// TODO(LAR-717): check real Linear and Claude Docs payloads, then skip plain keys nested
+// under a markdown one (title, name) and a patch's locating text (old_string, anchor).
 // Every string under a markdown key, at any depth (Claude Docs nests its markdown).
 function mcpTexts(value, underMarkdown = false, out = []) {
   if (typeof value === 'string') {
