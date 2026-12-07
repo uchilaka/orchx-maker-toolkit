@@ -2,6 +2,9 @@
 name: patch-my-hosts
 aliases: ["patch-hosts", "hosts-update"]
 description: Sync /etc/hosts with the latest upstream from someonewhocares.org while preserving your custom edits. Use when the user says "/patch-my-hosts", "update my hosts file", "refresh hosts blocklist", or when a session-start notice says a hosts update is pending.
+# Mechanical and typed by hand, so it runs at low effort. The setting lasts for
+# the rest of the turn that invokes it (added 2026-12-07).
+effort: low
 ---
 
 # /patch-my-hosts — Sync /etc/hosts with the someonewhocares.org blocklist

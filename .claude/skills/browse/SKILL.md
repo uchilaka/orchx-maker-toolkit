@@ -1,6 +1,9 @@
 ---
 name: browse
 description: Serve and view Claude artifacts (plans, reviews, goals, memory, pull-requests) in the browser with rendered markdown and live reload. Use this skill when the user says "/browse", "/view", "browse my artifacts", "browse my plans", "view my reviews", "open my goals", or wants to preview any file or directory from ~/.claude or ~/project-plans or ~/pr-reviews in a local web server. Also trigger when the user wants to serve a local directory or file for quick browser viewing.
+# Mechanical and typed by hand, so it runs at low effort. The setting lasts for
+# the rest of the turn that invokes it (added 2026-12-07).
+effort: low
 ---
 
 # /browse — Browse Claude Artifacts in the Browser
