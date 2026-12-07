@@ -22,7 +22,7 @@ backend_spawn() {
     echo "spawn-tab: --name must match [a-z][a-z0-9_-]{0,31} under herdr" >&2; exit 2
   fi
   local taken base n=2
-  taken="$(herdr agent list | jq -r '.result.agents[].name // empty')"
+  taken="$(herdr_json agent list | jq -r '.result.agents[].name // empty')" || exit 1
   base="$name"
   while grep -qxF "$name" <<<"$taken"; do name="$base-$n"; n=$((n + 1)); done
 
@@ -32,9 +32,9 @@ backend_spawn() {
   # to case, and whatever that tab is running.
   if [[ -n "$label" && $force -eq 0 ]]; then
     local dupe
-    dupe="$(herdr tab list | jq -r --arg l "$label" \
+    dupe="$(herdr_json tab list | jq -r --arg l "$label" \
       '[.result.tabs[] | select((.label // "" | ascii_downcase) == ($l | ascii_downcase))][0] // empty
-       | "\(.tab_id) \(.agent_status // "no agent")"')"
+       | "\(.tab_id) \(.agent_status // "no agent")"')" || exit 1
     if [[ -n "$dupe" ]]; then
       echo "spawn-tab: a tab labelled \"$label\" is already open (${dupe%% *}, ${dupe#* }); nothing opened. Switch to it with: herdr tab focus ${dupe%% *}, or pass --force to open another" >&2
       exit 5
@@ -66,11 +66,20 @@ backend_spawn() {
   [[ -n "$pane" ]] || { echo "spawn-tab: no pane id in: $out" >&2; exit 1; }
   if [[ -n "$split" && -n "$label" ]]; then herdr pane rename "$pane" "$label" >/dev/null 2>&1 || true; fi
 
-  # agent start waits for the shell prompt, then for Claude to be ready. A
-  # startup question (folder trust, a login) leaves it blocked: never answer
-  # it from here, since trusting a folder is the user's call.
+  # agent start needs the new shell at its prompt, and refuses with
+  # agent_pane_busy while a slow shell profile is still loading, so retry
+  # that for up to SPAWN_TAB_BUSY_WAIT seconds. Once started it waits for
+  # Claude to be ready. A startup question (folder trust, a login) leaves it
+  # blocked: never answer it from here, since trusting a folder is the
+  # user's call.
   herdr_start_cmd "$pane"
-  if ! start_out="$("${start[@]}" 2>&1)"; then
+  local tries=$(( ${SPAWN_TAB_BUSY_WAIT:-10} * 2 )) started=0
+  while :; do
+    if start_out="$("${start[@]}" 2>&1)"; then started=1; break; fi
+    grep -q '"agent_pane_busy"' <<<"$start_out" && [[ $tries -gt 0 ]] || break
+    tries=$((tries - 1)); sleep 0.5
+  done
+  if [[ $started -eq 0 ]]; then
     if grep -q '"agent_not_ready"' <<<"$start_out"; then
       echo "spawn-tab: claude in pane $pane is waiting on a startup question (e.g. folder trust); answer it in the tab${prompt:+, then send the prompt with: herdr agent prompt $name '<prompt>'}" >&2
       exit 4
@@ -89,6 +98,18 @@ backend_spawn() {
     fi
   fi
   echo "started claude as \"$name\" in herdr pane $pane (${split:+split $split, }cwd $cwd)"
+}
+
+# Runs a read-only herdr query and prints its JSON. A failure (socket gone,
+# server stopped) is reported here, since under set -e and pipefail a bare
+# `herdr ... | jq` would exit with herdr's code and say nothing.
+herdr_json() {
+  local out
+  if ! out="$(herdr "$@" 2>&1)"; then
+    echo "spawn-tab: herdr $1 $2 failed: $out" >&2
+    return 1
+  fi
+  printf '%s\n' "$out"
 }
 
 # Fills the array `start`. Written for macOS's stock bash 3.2: no mapfile, and

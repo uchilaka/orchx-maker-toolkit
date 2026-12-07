@@ -14,19 +14,27 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 's
 const STUB = `#!/bin/bash
 printf '%s\\n' "$(jq -cn '$ARGS.positional' --args -- "$@")" >> "$STUB_LOG"
 case "$1 $2" in
-  "agent list") echo "{\\"result\\":{\\"agents\\":\${STUB_AGENTS:-[]}}}" ;;
-  "tab list") echo "{\\"result\\":{\\"tabs\\":\${STUB_TABS:-[]}}}" ;;
+  "agent list")
+    if [ "$STUB_LIST" = fail ]; then echo 'socket error' >&2; exit 7; fi
+    echo "{\\"result\\":{\\"agents\\":\${STUB_AGENTS:-[]}}}" ;;
+  "tab list")
+    if [ "$STUB_TABS_LIST" = fail ]; then echo 'socket error' >&2; exit 7; fi
+    echo "{\\"result\\":{\\"tabs\\":\${STUB_TABS:-[]}}}" ;;
   "tab create") echo '{"result":{"tab":{"tab_id":"w9:t2"},"root_pane":{"pane_id":"w9:p2"}}}' ;;
   "pane split") echo '{"result":{"pane":{"pane_id":"w9:p3"}}}' ;;
   "pane rename") echo '{}' ;;
   "agent start")
     if [ "$STUB_START" = blocked ]; then
       echo '{"error":{"code":"agent_not_ready","message":"blocked during startup"}}'; exit 1
+    elif [ -n "$STUB_BUSY" ] && [ "$(wc -l < "$STUB_LOG" | xargs)" -le "$STUB_BUSY" ]; then
+      echo '{"error":{"code":"agent_pane_busy","message":"not an available shell"}}'; exit 1
     elif [ "$STUB_START" = fail ]; then
       echo '{"error":{"code":"pane_busy","message":"not at a prompt"}}'; exit 1
     fi
     echo '{"result":{}}' ;;
-  "agent prompt") echo '{"result":{}}' ;;
+  "agent prompt")
+    if [ "$STUB_PROMPT" = fail ]; then echo '{"error":{"code":"agent_prompt_stalled"}}'; exit 1; fi
+    echo '{"result":{}}' ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `;
@@ -192,4 +200,41 @@ test('--dry-run still reports a duplicate', () => {
   const r = run(['--dry-run', '--label', 'f2 EXPERT page'], { STUB_TABS: TABS });
   assert.equal(r.code, 5);
   assert.doesNotMatch(r.out, /dry-run:/);
+});
+
+test('a failing agent list exits 1 and says so, before opening anything', () => {
+  const r = run(['--label', 'X'], { STUB_LIST: 'fail' });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /herdr agent list failed: socket error/);
+  assert.equal(sub(r.calls, 'tab', 'create').length, 0);
+});
+
+test('a failing tab list exits 1 and says so, before opening anything', () => {
+  const r = run(['--label', 'X'], { STUB_TABS_LIST: 'fail' });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /herdr tab list failed: socket error/);
+  assert.equal(sub(r.calls, 'tab', 'create').length, 0);
+});
+
+test('a prompt that does not land exits 1 and points at the session', () => {
+  const r = run(['--label', 'P', '--prompt', 'hello'], { STUB_PROMPT: 'fail' });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /started p in w9:p2, but the prompt may not have landed/);
+});
+
+// The stub answers agent_pane_busy while its call log has at most STUB_BUSY
+// lines: agent list, tab list and tab create come first, so 4 means one busy
+// answer, then a start.
+test('a shell still loading (agent_pane_busy) is retried until claude starts', () => {
+  const r = run(['--label', 'Slow shell'], { STUB_BUSY: '4' });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(sub(r.calls, 'agent', 'start').length, 2);
+});
+
+test('a pane that stays busy gives up after SPAWN_TAB_BUSY_WAIT and exits 1', () => {
+  const r = run(['--label', 'Stuck', '--prompt', 'p'], { STUB_BUSY: '999', SPAWN_TAB_BUSY_WAIT: '1' });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /agent_pane_busy/);
+  assert.equal(sub(r.calls, 'agent', 'start').length, 3);
+  assert.equal(sub(r.calls, 'agent', 'prompt').length, 0);
 });

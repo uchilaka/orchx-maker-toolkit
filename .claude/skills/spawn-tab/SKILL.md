@@ -35,7 +35,7 @@ After starting it, don't poll the new session. If the user wants its result unde
 
 | Backend | Detected by | Notes |
 | ------- | ----------- | ----- |
-| herdr | `HERDR_ENV=1` | Starts Claude with `herdr agent start`, which waits until it's ready, so a startup question is caught (exit 4) instead of swallowing the prompt |
+| herdr | `HERDR_ENV=1` | Starts Claude with `herdr agent start`, which waits until it's ready, so a startup question is caught (exit 4) instead of swallowing the prompt. While the new tab's shell profile is still loading, herdr answers `agent_pane_busy`; that's retried for up to `SPAWN_TAB_BUSY_WAIT` seconds (default 10) |
 
 A new backend defines `backend_spawn`, reads the variables the dispatcher parsed, and keeps the exit codes. One that can't tell whether Claude is ready must return 4 rather than type the prompt blind.
 
