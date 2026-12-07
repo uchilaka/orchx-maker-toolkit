@@ -65,6 +65,12 @@ const CASES = [
     `trackers:\n  LAR: ${EXPLICIT}\n${ACME_LAR}`,
     { trackers: { LAR: EXPLICIT }, stop_max_blocks: 2 },
   ],
+  [
+    'a single team written without brackets',
+    'linear:\n  workspace: acme\n  teams: LAR\n',
+    { trackers: { LAR: ACME_URL }, stop_max_blocks: 2 },
+  ],
+  ['an empty team list', 'linear:\n  workspace: acme\n  teams: []\n', { trackers: {}, stop_max_blocks: 2 }],
   ['teams with no workspace are checked, with no link', 'linear:\n  teams: [LAR]\n', { trackers: { LAR: '' }, stop_max_blocks: 2 }],
   ['a workspace with no teams adds no prefix', 'linear:\n  workspace: acme\n', { trackers: {}, stop_max_blocks: 2 }],
   [

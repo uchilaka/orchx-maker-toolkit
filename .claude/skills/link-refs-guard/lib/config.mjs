@@ -49,10 +49,12 @@ const unquote = (v) => v.replace(/^(['"])(.*)\1$/, '$2');
 const TEAM_KEY = /^[A-Z]+$/;
 const WORKSPACE = /^[a-z0-9][a-z0-9-]*$/;
 
-// `[LAR, OPS]` on one line; the block form arrives as `- LAR` items instead.
+// `[LAR, OPS]` on one line, or a bare `LAR` for one team, which is the likeliest way to
+// write a single key; the block form arrives as `- LAR` items instead. Empty entries
+// are left for TEAM_KEY to drop.
 const inlineList = (v) => {
-  const m = v.trim().match(/^\[(.*)\]$/);
-  return m ? m[1].split(',').map((t) => unquote(t.trim())).filter(Boolean) : [];
+  const m = v.match(/^\[(.*)\]$/);
+  return m ? m[1].split(',').map((t) => unquote(t.trim())) : [unquote(v)];
 };
 
 export function parseConfig(text) {
