@@ -7,7 +7,8 @@ Upstream's `SKILL.md` points here. This overlay amends upstream's Steps 1, 2 and
 - `node`: runs `check-page.mjs` and `share.mjs`.
 - `git`: `collect.sh` reads the diff, the commits and the default branch.
 - `gh`: only for a PR target, and for telling whose change it is. Without it a PR target stops with exit 3; every other target works.
-- Optional: the `pro-voice` skill with a profile in `~/.claude/voice/`, the Linear tools, and the `browse` skill. Each is skipped when absent. <!-- publish-prep: allow portability — optional evidence source, skipped when absent -->
+- The `browse` skill, for a page with mermaid diagrams: the page inlines its diagram runtime (`browse/mermaid-runtime.js`). Without it, `share.mjs mermaid` stops and says so, and the diagrams have to be inline SVG.
+- Optional: the `pro-voice` skill with a profile in `~/.claude/voice/`, the Linear tools, and the `browse` skill for opening the page. Each is skipped when absent. <!-- publish-prep: allow portability — optional evidence source, skipped when absent -->
 
 ## Step 1 amended: no default mode
 
@@ -80,13 +81,21 @@ Write this down for yourself; it doesn't go on the page:
 5. teach-me: put the quiz in the `quiz-data` JSON. It's rendered as text, never parsed as HTML; backticks become code.
 6. **Check the tone.** When a `pro-voice` profile was loaded in Step 2, read the title, the hero's answer and each card's first sentence back against it, and rewrite what doesn't sound like it. Without a profile, check them against upstream's voice rules for the mode. <!-- publish-prep: allow portability — optional evidence source, skipped when absent -->
 
+### Inline the diagram runtime
+
+```bash
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" mermaid <page.html>
+```
+
+Nothing draws a `<pre class="mermaid">` by itself. This puts the diagram runtime and a pinned mermaid loader into the page, in place, so the diagrams render wherever the page is opened or published, and redraw when the theme changes. A page with no mermaid block is left alone. Re-running it is safe, so run it again after any edit that adds or removes a diagram. Exit 1 means the `browse` skill isn't installed beside this one: redraw the diagrams as inline SVG.
+
 ### Check
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/check-page.mjs" <page.html>
 ```
 
-Fix every problem it prints and re-run, up to 3 rounds. If it still fails after the third, stop: report the remaining problems and the scratch path, and don't write or open the page.
+It refuses a page whose mermaid blocks have no runtime. Fix every problem it prints and re-run, up to 3 rounds. If it still fails after the third, stop: report the remaining problems and the scratch path, and don't write or open the page.
 
 ### Write and open
 

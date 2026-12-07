@@ -26,10 +26,10 @@
     section#terms      terms, one clause each (drop the section if none)
     section#quiz       questions live in the quiz-data JSON below
 
-  Diagrams: <pre class="mermaid">, drawn by the mermaid-loader script near
-  the end of the page, which the page carries itself because nothing that
-  opens it (/browse, GitHub Pages) loads mermaid. Escape < and & inside it.
-  Inline SVG takes its colors from the tokens below.
+  Diagrams: nothing draws a <pre class="mermaid"> by itself, so this file
+  shows diagram source until `share.mjs mermaid <page>` inlines the runtime
+  that draws them (the checker refuses a page without it). Escape < and &
+  inside a block. Inline SVG takes its colors from the tokens below.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -278,34 +278,6 @@ html { scroll-behavior: smooth; }
     try { localStorage.setItem(KEY, b.dataset.themeChoice); } catch (e) { /* not saved here */ }
   }));
 })();
-</script>
-<script type="module" id="mermaid-loader">
-// Diagrams. The page is plain HTML, opened through /browse or GitHub Pages,
-// so it loads its own pinned mermaid. Each block's source is kept before the
-// first draw, so a theme change (the switch above, or the OS setting while on
-// System) can redraw it in the matching theme. Draws run one at a time.
-// TODO(EXPLAIN_DIFF_SKILL S12): replace with the runtime shared with /browse.
-import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.esm.min.mjs';
-const blocks = [...document.querySelectorAll('pre.mermaid')];
-blocks.forEach((b) => { b.dataset.source = b.textContent; });
-const media = matchMedia('(prefers-color-scheme: dark)');
-const isDark = () => {
-  const chosen = document.documentElement.getAttribute('data-theme');
-  return chosen ? chosen === 'dark' : media.matches;
-};
-let queue = Promise.resolve();
-const draw = () => {
-  queue = queue.then(async () => {
-    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: isDark() ? 'dark' : 'default' });
-    blocks.forEach((b) => { b.removeAttribute('data-processed'); b.textContent = b.dataset.source; });
-    try { await mermaid.run({ nodes: blocks, suppressErrors: true }); } catch (e) { console.error('mermaid:', e); }
-  });
-};
-if (blocks.length) {
-  draw();
-  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  media.addEventListener('change', draw);
-}
 </script>
 
 <main class="page">

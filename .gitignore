@@ -4,6 +4,7 @@
 node_modules/
 # Playwright output from the /browse e2e suite.
 playwright-report/
+.claude/skills/browse/test/e2e/fixtures/explain-diff-page.html
 test-results/
 
 # Testing

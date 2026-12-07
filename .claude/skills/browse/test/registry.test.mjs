@@ -68,3 +68,15 @@ describe("registry entry written by the server", { timeout: 30_000 }, () => {
     assert.equal(JSON.parse(readFileSync(file, "utf8")).pid, 999999);
   });
 });
+
+// codeVersion only notices a change to a file it hashes, so a file the server loads
+// but SERVER_FILES leaves out could change without the server ever being restarted.
+test("SERVER_FILES names every local file the server's code loads", async () => {
+  const { SERVER_FILES } = await import("../registry.mjs");
+  const { readFileSync } = await import("node:fs");
+  for (const f of SERVER_FILES) {
+    const src = readFileSync(new URL("../" + f, import.meta.url), "utf8");
+    const local = [...src.matchAll(/(?:from\s+|new URL\()"\.\/([^"]+)"/g)].map((m) => m[1]);
+    for (const dep of local) assert.ok(SERVER_FILES.includes(dep), `${f} loads ./${dep}, which SERVER_FILES leaves out`);
+  }
+});
