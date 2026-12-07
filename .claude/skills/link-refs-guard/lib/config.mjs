@@ -16,9 +16,8 @@
 //     LWS:
 //   stop_max_blocks: 2
 //
-// The `linear:` key names are the shape a shared orchx-maker config would use too
-// (~/project-plans/orchx-maker-toolkit/LINEAR_USER_CONFIG.md), so moving them there
-// later renames a file, not the keys.
+// The `linear:` key names are the shape a shared orchx-maker config would use too, so
+// moving them there later renames a file, not the keys.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
