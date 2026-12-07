@@ -101,6 +101,14 @@ test('a --body-file is read and scanned', () => {
   assert.match(r.stderr, /LWS-12/);
 });
 
+test('a --body-file under ~ is read from the home directory', () => {
+  env.HOME = dir;
+  writeFileSync(path.join(dir, 'body.md'), 'Follow-up in LWS-12\n');
+  const r = bash('gh pr edit 3 --body-file ~/body.md');
+  assert.strictEqual(r.status, 2);
+  assert.match(r.stderr, /LWS-12/);
+});
+
 test('gh api with a -f body field is scanned', () => {
   const r = bash("gh api repos/acme/widgets/issues/3/comments -f body='same as #4'");
   assert.strictEqual(r.status, 2);

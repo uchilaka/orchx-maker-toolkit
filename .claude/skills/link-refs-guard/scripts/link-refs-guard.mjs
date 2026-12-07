@@ -14,7 +14,8 @@
 // Fails open. Any error exits 1 (Claude Code shows it, the call goes ahead), never 2:
 // a broken guard must not stop every post. "Reachable web docs" can't be checked by
 // pattern, so that half of the rule stays in CLAUDE.md.
-import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { findBareRefs } from '../lib/scan.mjs';
@@ -62,7 +63,7 @@ function repoOf(cwd) {
 }
 
 function readIfFile(file, cwd) {
-  const p = path.resolve(cwd || '.', file.replace(/^~(?=\/)/, process.env.HOME));
+  const p = path.resolve(cwd || '.', file.replace(/^~(?=\/)/, homedir()));
   try {
     return statSync(p).isFile() ? readFileSync(p, 'utf8') : '';
   } catch {
