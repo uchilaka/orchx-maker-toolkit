@@ -1,13 +1,31 @@
 #!/bin/bash
-# Status line for Claude Code. Shows model + rate-limit usage, and snapshots
-# rate_limits to a state file so /agentic-backlog-worker can read usage
-# without an API of its own (Claude Code only exposes it here).
+# Status line for Claude Code. Shows model + rate-limit usage and whether Remote
+# Control is on for this session, and snapshots rate_limits to a state file so
+# /agentic-backlog-worker can read usage without an API of its own (Claude Code
+# only exposes it here).
 IFS= read -rd '' input || true   # all of stdin, without forking cat
 state="$HOME/.claude/state/statusline/rate-limits.json"
 
+# Remote Control: the payload doesn't say whether it's on, so read it from the
+# session's own file. Claude Code keeps one per live session at
+# ~/.claude/sessions/<pid>.json and adds bridgeSessionId once the session has
+# registered with Remote Control. That file is not a documented interface (seen
+# on 2.1.337), so everything here fails to "no segment": no session id, no file,
+# an unreadable file, or a file that turns out to be another session's. The id
+# is matched against a strict pattern first because it goes into grep's
+# arguments. A manual disconnect clears the field within 2s (checked 2026-12-07).
+# TODO(LAR-727): check a connection that drops on its own (network loss, heartbeat
+# timeout). If Claude Code leaves the field in place, this still reads "on".
+rc_file=/dev/null
+if [[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9-]+)\" ]]; then
+  for f in "$HOME"/.claude/sessions/*.json; do
+    [ -f "$f" ] && grep -q -F -- "${BASH_REMATCH[1]}" "$f" 2>/dev/null && { rc_file=$f; break; }
+  done
+fi
+
 # Bars turn yellow at 50% and red at 75% (the worker's default stop line).
 # Rendered and printed first: the visible bar must never wait on the snapshot.
-jq -r '
+jq -r --rawfile rc "$rc_file" '
   def color(p): if p >= 75 then "\u001b[31m" elif p >= 50 then "\u001b[33m" else "\u001b[32m" end;
   def bar(p): (p/10|floor) as $n | ("█" * $n) + ("░" * (10-$n));
   def win($name; w):
@@ -15,7 +33,12 @@ jq -r '
       (w.used_percentage|floor) as $p
       | "\($name) \(color($p))\(bar($p)) \($p)%\u001b[0m ↻\(w.resets_at|strflocaltime("%a %H:%M"))"
     else "\($name) –" end;
-  "\(.model.display_name) · \(win("5h"; .rate_limits.five_hour)) · \(win("7d"; .rate_limits.seven_day))"' <<<"$input"
+  def rc:
+    ($rc | try fromjson catch null) as $s
+    | if ($s | type) != "object" or .session_id == null or $s.sessionId != .session_id then ""
+      elif ($s.bridgeSessionId | type) == "string" then " · \u001b[32mRC on\u001b[0m"
+      else " · \u001b[2mRC off\u001b[0m" end;
+  "\(.model.display_name) · \(win("5h"; .rate_limits.five_hour)) · \(win("7d"; .rate_limits.seven_day))\(rc)"' <<<"$input"
 
 # Every open session runs this script, and idle ones report usage cached from
 # their last API response -- days old, sometimes. Usage only grows within a

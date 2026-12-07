@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The `/agentic-backlog-worker` status line shows Remote Control.** It ends with `RC on` or `RC off` for the session it's drawn in, read from that session's file under `~/.claude/sessions/`, because the status line payload doesn't carry it. That file isn't a documented interface, so when it can't be read the segment is left out and the rest of the line is unchanged.
+
 ## [0.13.0-alpha] - 2026-12-07
 
 ### Added
