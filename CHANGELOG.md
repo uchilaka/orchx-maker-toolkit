@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`/pr-triage`:** a frontmatter comment records why the skill has no `context: fork` and no `model`. A fork can't ask for the approval batch, the fix and `--after-push` runs work in the caller's tree, and the work is verification. No behavior change.
+
 ## [0.13.0-alpha] - 2026-12-07
 
 ### Added

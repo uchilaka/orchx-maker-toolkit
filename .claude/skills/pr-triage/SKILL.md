@@ -1,6 +1,12 @@
 ---
 name: pr-triage
 description: Triage, verify and remediate incoming review comments on a PR — then reply per thread and resolve what was decisively addressed. Use when the user says "/pr-triage", "address the review comments", "handle the PR feedback", "drain the threads", or pastes a PR/discussion URL asking to deal with it. Also runs as the comment stage of the after-push workflow. Distinct from /pr-review (which AUTHORS a review and never posts) — this one consumes other people's reviews and does post replies. Also distinct from /pr-comment-triage, which never changes code and only routes each comment to a Notion plan, a Linear ticket or a question for the user — use that one when the feedback needs scoping beyond this PR rather than fixing in it.
+# No `context: fork` and no `model`, on purpose (decided 2026-12-07).
+# A fork can't ask the user, and every manual run stops at the approval batch.
+# The fix and --after-push runs edit, commit and push in the caller's tree,
+# and their stop conditions hand back to the conversation.
+# The work is verification judgment and the mechanical parts are already
+# scripts, so there is no cheaper model to give it either.
 ---
 
 # /pr-triage — drain a PR's review threads
