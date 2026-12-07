@@ -2,6 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { renderMarkdown, htmlPage, docPage, STATUS_STYLES } from "../serve-md.mjs";
+import { MERMAID_RUNTIME } from "../mermaid-loader.mjs";
 import { PLAN } from "./helpers.mjs";
 
 const { html, toc } = renderMarkdown(PLAN);
@@ -328,6 +329,13 @@ describe("mermaid theme script", () => {
       async setDark(on) { await this.flip(on); },
     };
   }
+
+  // The runtime is inlined raw inside a <script>, here and in /explain-diff pages, and
+  // /explain-diff finds its copy again by its marker comments. Either string in the
+  // runtime's own text would cut the script short or misplace the copy.
+  test("the runtime's source is safe to inline", () => {
+    assert.doesNotMatch(MERMAID_RUNTIME, /<\/script|<!--|-->/i);
+  });
 
   test("pages with a diagram carry the theme script; others don't", () => {
     assert.ok(scriptMatch, "diagram page has <script data-browse-mermaid>");

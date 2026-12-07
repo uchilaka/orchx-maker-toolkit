@@ -2,7 +2,8 @@
 // into its page shell, and /explain-diff inlines it into each page it writes so a
 // published page renders on its own. It is a plain script, not a module, so the tests
 // can run it in a stub DOM; mermaid-loader.mjs holds the pinned mermaid it's handed.
-// Keep it free of the closing script tag, since it is always inlined inside one.
+// Keep it free of the closing script tag and of HTML comment marks, since it is always
+// inlined inside a script (render.test.mjs checks).
 //
 // mermaidRuntime(mermaid, options) renders every <pre class="mermaid">, then redraws
 // them whenever the page theme flips. Options, all set by the page:
