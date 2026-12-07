@@ -29,6 +29,7 @@ const MUST_MATCH = [
   ['bold ref', '**LAR-5** is done', ['LAR-5']],
   ['ref in a paragraph between two stray backticks', 'Press the ` key.\n\nMerged #61.\n\nThen run `ls`.', ['#61']],
   ['ref after a longer fence closes', '````\n```\n#1\n````\nthen #2', ['#2']],
+  ['ref after an indented fence closes', '- a\n  ```\n  #1\n  ```\n- then #2', ['#2']],
 ];
 
 const MUST_NOT_MATCH = [
@@ -57,6 +58,7 @@ const MUST_NOT_MATCH = [
   ['lowercase prefix', 'lar-5'],
   ['empty', ''],
   ['a longer fence wrapping a shorter one', '````md\n```\n#1\n```\n````'],
+  ['tilde fence indented in a list', '- step\n  ~~~\n  #2\n  ~~~'],
 ];
 
 for (const [name, text, want] of MUST_MATCH) {

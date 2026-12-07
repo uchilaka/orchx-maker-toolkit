@@ -12,8 +12,9 @@
 const MASKS = [
   // Fenced code: a run of 3+ backticks or tildes, to a closing run of the same character
   // at least as long, or to the end when unclosed. Taking the whole run is what lets a
-  // ```` fence wrap a ``` example without the inner fence closing it.
-  /^((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^\1\2*[ \t]*$|(?![\s\S]))/gm,
+  // ```` fence wrap a ``` example without the inner fence closing it. Either fence may
+  // be indented, as it is inside a list item.
+  /^[ \t]*((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1\2*[ \t]*$|(?![\s\S]))/gm,
   // Inline code, with any run of backticks as the delimiter. A span closes on a run of
   // exactly the same length (CommonMark), and the lookarounds pin each run to its full
   // length: without them the engine retries every shorter run at every start, which is
