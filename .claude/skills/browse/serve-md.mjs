@@ -62,12 +62,9 @@ function mermaidBlock(code) {
 </div>`;
 }
 
-// Mermaid is loaded only on pages with a diagram. Live reload is a full page load, so
-// diagrams redraw on every save; a theme switch redraws them in place (see
-// mermaid-runtime.js). The pin lives in mermaid-loader.mjs.
-
-// Pan and zoom for the full-screen overlay. Pinned the same way, and imported only when
-// a diagram is first expanded, so a page that's only read never fetches it.
+// Pan and zoom for the full-screen overlay. Pinned to an exact version (no integrity
+// hash: it's a dynamic import), and imported only when a diagram is first expanded, so
+// a page that's only read never fetches it.
 const PANZOOM_URL = "https://cdn.jsdelivr.net/npm/@panzoom/panzoom@4.6.2/dist/panzoom.es.js";
 
 // null draws a divider between the export buttons and the zoom ones. The zoom ones
@@ -107,9 +104,9 @@ function overlayDialog() {
 }
 
 // TODO(LAR-567): unit-test the overlay's reopen()/readSaved() rules in the same stub.
-// The rendering logic is a plain inline script, not part of the module, so the tests
-// can run it in a stub DOM. The loader tag after it only fetches the pinned mermaid and
-// hands it over.
+// Mermaid is loaded only on pages with a diagram. Live reload is a full page load, so
+// diagrams redraw on every save; a theme switch redraws them in place. The drawing is
+// mermaid-runtime.js, and the pin and its loader tag are mermaid-loader.mjs.
 function mermaidScript(main) {
   if (!main.includes('<pre class="mermaid">')) return "";
   return `<script data-browse-mermaid>
