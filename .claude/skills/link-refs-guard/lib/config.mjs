@@ -14,10 +14,12 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-export const DEFAULTS = Object.freeze({
+// The one copy of the defaults. A function, because parseConfig fills in the object it
+// gets back.
+const defaults = () => ({
   // No prefixes by default: which ticket ids are yours is personal, and guessing a
   // generic pattern would flag UTF-8 and SHA-256.
-  trackers: Object.freeze({}),
+  trackers: {},
   // Times the Stop hook sends one reply back before letting it through with a warning,
   // so a fix that keeps failing can't loop forever.
   stop_max_blocks: 2,
@@ -34,7 +36,7 @@ export const stateDir = () =>
 const unquote = (v) => v.replace(/^(['"])(.*)\1$/, '$2');
 
 export function parseConfig(text) {
-  const config = { trackers: {}, stop_max_blocks: DEFAULTS.stop_max_blocks };
+  const config = defaults();
   let inTrackers = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/\s+#.*$/, '').replace(/^#.*$/, '');
@@ -61,6 +63,6 @@ export function loadConfig() {
   try {
     return parseConfig(readFileSync(configPath(), 'utf8'));
   } catch {
-    return { trackers: {}, stop_max_blocks: DEFAULTS.stop_max_blocks };
+    return defaults();
   }
 }
