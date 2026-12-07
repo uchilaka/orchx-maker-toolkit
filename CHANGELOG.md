@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **`/triage-findings` step 4c.5:** each retry of a failing fix must be a different fix inside the finding's own files and tests, and it may stop before 3 attempts when none is left, naming what it ruled out. Eval 4 now covers the revert path. ([#61](https://github.com/uchilaka/orchx-maker-toolkit/pull/61))
 
+### Fixed
+- **`/triage-findings` never touches a file with uncommitted changes, on any path.** The check lived in the 4b carve-out, which a fix you approve in the batch skips, so approving one could sweep your uncommitted hunks into its commit, or lose them to the revert after 3 failed attempts. It now runs in 4c before every edit: an approved fix in a dirty file isn't applied and gets a `needs attention` line naming the file, and a deferred finding's `TODO` is left out of a dirty file and reported as owed. New eval 5 and a `dirty` fixture check the uncommitted hunk is byte-identical afterwards. ([LAR-719](https://linear.app/larcity-and-affiliates/issue/LAR-719))
+
 ## [0.12.0-alpha] - 2026-12-05
 
 ### Added
