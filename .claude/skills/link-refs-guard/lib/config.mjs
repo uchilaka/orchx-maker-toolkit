@@ -48,7 +48,9 @@ export function parseConfig(text) {
     }
     inTrackers = key === 'trackers';
     if (key === 'stop_max_blocks') {
-      const n = Number(value);
+      // Number('') is 0, which would turn blocking off, so an empty value isn't a number.
+      const scalar = unquote(value.trim());
+      const n = scalar === '' ? NaN : Number(scalar);
       if (Number.isInteger(n) && n >= 0) config.stop_max_blocks = n;
     }
   }

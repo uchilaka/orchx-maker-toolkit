@@ -11,6 +11,8 @@ const CASES = [
     'trackers:\r\n  LAR: https://x/{id}\r\nstop_max_blocks: 5\r\n',
     { trackers: { LAR: 'https://x/{id}' }, stop_max_blocks: 5 },
   ],
+  ['stop_max_blocks with no value keeps the default', 'stop_max_blocks:\n', { trackers: {}, stop_max_blocks: 2 }],
+  ['stop_max_blocks as a quoted number', 'stop_max_blocks: "3"\n', { trackers: {}, stop_max_blocks: 3 }],
 ];
 
 for (const [name, text, want] of CASES) {
