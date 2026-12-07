@@ -9,9 +9,9 @@ The rule "link every PR, issue and ticket reference" holds only as long as someo
 
 | | Hook | Fires on | When it finds a bare ref |
 | --- | --- | --- | --- |
-| **A** | PreToolUse, `Bash` | `gh pr\|issue create\|edit\|comment\|review`, `gh api`, `notion-publish-md.py` | Exit 2: the call doesn't run, and the agent rewrites the body |
+| **A** | PreToolUse, `Bash` | `gh pr\|issue create\|edit\|comment\|review`, `gh api` when it sends fields or a body (not a read), `notion-publish-md.py` | Exit 2: the call doesn't run, and the agent rewrites the body |
 | **B** | PreToolUse, MCP | Linear `save_*` writes, Claude Docs `batch`/`create`/`update` | Same, for the markdown fields (`description`, `body`, `content`, ...) |
-| **C** | Stop | every final reply | Sends the reply back once per try, at most `stop_max_blocks` times, then lets it through with a warning |
+| **C** | Stop | every final reply | Sends the reply back for a rewrite, up to `stop_max_blocks` times in a row, then lets it through with a warning |
 
 PreToolUse rather than PostToolUse: after the tool runs, the comment is already posted.
 
@@ -19,7 +19,7 @@ PreToolUse rather than PostToolUse: after the tool runs, the comment is already 
 
 - **`#<digits>`**, not glued to a word, `/` or `&`: `#32` counts, `C#7`, `owner/repo#12`, `&#123;` and `#fff` don't. The suggested URL comes from the cwd's `origin` remote, as `/pull/N`; the message names the `/issues/N` form too, since a number alone can't say which.
 - **`<PREFIX>-<digits>`** for each prefix in `trackers:` only. Nothing is checked until a prefix is configured, because a generic pattern flags `UTF-8` and `SHA-256`. An id glued to `/`, `-` or a word character (a branch `LAR-601/slug`, a file `LAR-601_PR-61.md`) is left alone.
-- **Never checked:** text inside a markdown link, an HTML anchor, a URL, inline code or a code fence, and fields where a link can't render (PR titles, `issueId`, `title`).
+- **Never checked:** text inside a markdown link (inline or reference-style, and a `[label]: url` definition), an HTML anchor, a URL, inline code or a code fence, and fields where a link can't render: PR titles, and every MCP field other than the markdown ones in row B (so `title`, `name`, `issueId`).
 - **Not checkable:** "link reachable web docs" has no pattern to match, so that half of the rule stays in `CLAUDE.md`.
 
 ## Config
@@ -35,7 +35,7 @@ trackers:
 stop_max_blocks: 2
 ```
 
-The Stop hook's retry count lives in `~/.claude/state/link-refs-guard/<session>.json` and resets on the next clean reply.
+The Stop hook's retry count lives in `~/.claude/state/link-refs-guard/<session>.json` and resets on the next clean reply, or once a reply has been let through.
 
 ## Install
 
