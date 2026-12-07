@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { pageKey, pagePath, inlineMermaid as inline } from "../scripts/share.mjs";
+import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline } from "../scripts/share.mjs";
 import * as MERMAID from "../../../browse/mermaid-loader.mjs";
 
 const inlineMermaid = (html) => inline(html, MERMAID);
@@ -131,15 +131,15 @@ describe("CLI", () => {
 // these cover the inlining and explain-diff's own theme rule.
 describe("inlineMermaid", () => {
   const PAGE = '<html><body>\n<pre class="mermaid">flowchart LR\n  A --> B</pre>\n</body></html>\n';
-  const scripts = (html) => html.match(/<script\b[^>]*\bdata-explain-diff-mermaid\b[^>]*>[\s\S]*?<\/script>/g) || [];
+  const scripts = (html) => (inlinedMermaid(html) || "").match(/<script\b[^>]*>[\s\S]*?<\/script>/g) || [];
 
   test("adds the runtime and a pinned loader before </body>", () => {
     const out = inlineMermaid(PAGE);
     assert.equal(scripts(out).length, 2);
     assert.match(out, /window\.mermaidRuntime = function/);
     assert.match(out, /https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\//);
-    assert.match(out, /integrity="sha384-[^"]+" crossorigin="anonymous" data-explain-diff-mermaid onload="window\.explainDiffMermaid\(window\.mermaid\)"/);
-    assert.ok(out.indexOf("data-explain-diff-mermaid") > out.indexOf("</pre>"));
+    assert.match(out, /integrity="sha384-[^"]+" crossorigin="anonymous" onload="window\.explainDiffMermaid\(window\.mermaid\)"/);
+    assert.ok(out.indexOf("explain-diff:mermaid") > out.indexOf("</pre>"));
     assert.ok(out.trimEnd().endsWith("</body></html>"));
   });
 
@@ -158,6 +158,17 @@ describe("inlineMermaid", () => {
   test("without the browse skill's module, only a page with diagrams is refused", () => {
     assert.throws(() => inline(PAGE, null), /browse skill.*inline SVG/);
     assert.equal(inline("<html><body></body></html>", null), "<html><body></body></html>");
+  });
+
+  test("the page's own text can hold the markers without being cut", () => {
+    // A page that explains this very script quotes its markers, in prose and in quiz data.
+    const quoted = '<!-- explain-diff:mermaid --> and <!-- /explain-diff:mermaid -->';
+    const page = `<html><body><p>${quoted}</p>\n<pre class="mermaid">flowchart LR</pre>\n<script type="application/json" id="quiz-data">{"q":"${quoted}"}</script>\n</body></html>`;
+    const once = inlineMermaid(page);
+    assert.equal(scripts(once).length, 2);
+    assert.equal(inlineMermaid(once), once);
+    assert.equal(once.replace(inlinedMermaid(once), ""), page, "everything outside the inlined part is untouched");
+    assert.equal(inlinedMermaid(page), null, "markers that aren't the last thing before </body> aren't an inlined part");
   });
 
   test("a block only named in a comment or a script isn't a diagram", () => {
@@ -245,7 +256,7 @@ describe("share.mjs mermaid", () => {
     writeFileSync(file, PAGE);
     const r = run(["mermaid", file]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(readFileSync(file, "utf8"), /data-explain-diff-mermaid/);
+    assert.ok(inlinedMermaid(readFileSync(file, "utf8")));
   });
 
   test("without the browse skill, a page with diagrams fails with what to do; one without passes", () => {

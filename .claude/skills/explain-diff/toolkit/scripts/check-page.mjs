@@ -27,7 +27,7 @@
 //   - no secret-looking value copied from the diff
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { mermaidBlocks } from './share.mjs';
+import { inlinedMermaid, mermaidBlocks } from './share.mjs';
 
 const MODES = ['summary', 'teach-me', 'expert'];
 const EXPERT_SECTIONS = ['intent', 'delta', 'impact', 'focus', 'questions'];
@@ -121,7 +121,7 @@ export function check(page) {
     if (src.includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${src.trim().slice(0, 40)})`);
   }
   // Both halves: the runtime that draws, and the script that fetches mermaid for it.
-  const inlined = [...html.matchAll(/<script\b[^>]*\bdata-explain-diff-mermaid\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[0]).join('');
+  const inlined = inlinedMermaid(page) || '';
   const loader = inlined.includes('window.mermaidRuntime') && /\/npm\/mermaid@\d/.test(inlined);
   if (blocks.length && !loader) problems.push(`${blocks.length} mermaid block${blocks.length === 1 ? '' : 's'} but no mermaid loader, so they'd show as source text: run share.mjs mermaid <page.html>`);
 

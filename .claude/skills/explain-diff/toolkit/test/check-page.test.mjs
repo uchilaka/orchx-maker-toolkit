@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../scripts/check-page.mjs';
-import { inlineMermaid } from '../scripts/share.mjs';
+import { inlinedMermaid, inlineMermaid } from '../scripts/share.mjs';
 import * as MERMAID from '../../../browse/mermaid-loader.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -213,7 +213,7 @@ test('mermaid: a raw < is caught', () => {
 });
 
 test('mermaid: blocks with no loader are caught, since they would show as raw text', () => {
-  const bare = PAGE.replace(/<script\b[^>]*\bdata-explain-diff-mermaid\b[^>]*>[\s\S]*?<\/script>\n?/g, '');
+  const bare = PAGE.replace(inlinedMermaid(PAGE), '');
   assert.notEqual(bare, PAGE, 'the built page carries the inlined runtime');
   expectProblem(bare, /^3 mermaid blocks but no mermaid loader.*share\.mjs mermaid/);
   // A page with no mermaid blocks needs no loader.

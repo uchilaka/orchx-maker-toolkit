@@ -17,9 +17,9 @@ export const MERMAID_INTEGRITY = "sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx
 export const MERMAID_RUNTIME = readFileSync(new URL("./mermaid-runtime.js", import.meta.url), "utf8");
 
 // The <script> that fetches the pinned mermaid and hands it to `start`, the name of a
-// global function taking mermaid. `attrs` goes on the tag (a marker, say). onload runs
-// only when the file arrived and matched its hash, so a blocked or altered mermaid
-// leaves the diagram source showing instead of running.
-export function mermaidLoader(start, attrs = "") {
-  return `<script async src="${MERMAID_URL}" integrity="${MERMAID_INTEGRITY}" crossorigin="anonymous"${attrs ? " " + attrs : ""} onload="${start}(window.mermaid)"></script>`;
+// global function taking mermaid. onload runs only when the file arrived and matched
+// its hash, so a blocked or altered mermaid leaves the diagram source showing instead
+// of running.
+export function mermaidLoader(start) {
+  return `<script async src="${MERMAID_URL}" integrity="${MERMAID_INTEGRITY}" crossorigin="anonymous" onload="${start}(window.mermaid)"></script>`;
 }

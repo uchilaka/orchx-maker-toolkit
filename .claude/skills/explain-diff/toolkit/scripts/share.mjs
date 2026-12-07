@@ -57,8 +57,28 @@ const browseDir = () => process.env.EXPLAIN_DIFF_BROWSE_DIR || join(HERE, '..', 
 // Returns the page with the runtime before </body> when it has a mermaid block, and
 // without one when it doesn't. A second pass replaces the first's scripts, so it is
 // safe to re-run after an edit.
-const MERMAID_MARK = 'data-explain-diff-mermaid';
-const MERMAID_SCRIPTS = new RegExp(`<script\\b[^>]*\\b${MERMAID_MARK}\\b[^>]*>[\\s\\S]*?</script>\\n?`, 'g');
+//
+// The inlined part sits between two marker comments, as the last thing before
+// </body>, and is found again by that position, never by searching the page for the
+// markers: a page explains a diff, and the diff's text (this file's, say) can hold
+// anything, markers included.
+const OPEN = '<!-- explain-diff:mermaid -->';
+const CLOSE = '<!-- /explain-diff:mermaid -->';
+
+// Where the inlined part starts and ends in the page, or null when it has none.
+function inlinedSpan(page) {
+  const body = page.lastIndexOf('</body>');
+  const close = body < 0 ? -1 : page.lastIndexOf(CLOSE, body);
+  if (close < 0 || page.slice(close + CLOSE.length, body).trim() !== '') return null;
+  const open = page.lastIndexOf(OPEN, close);
+  return open < 0 ? null : [open, body];
+}
+
+// The inlined part itself, for check-page.mjs to inspect; null when the page has none.
+export function inlinedMermaid(page) {
+  const span = inlinedSpan(page);
+  return span ? page.slice(...span) : null;
+}
 
 // The source of every mermaid block on the page: what the runtime's `pre.mermaid`
 // selector will draw. Comments and scripts aren't page content (the template's own
@@ -70,14 +90,16 @@ const MERMAID_BLOCK = /<pre\b[^>]*\bclass=(["'])(?:(?!\1).)*(?<![\w-])mermaid(?!
 export const mermaidBlocks = (page) => [...page.replace(NOT_CONTENT, '').matchAll(MERMAID_BLOCK)].map((m) => m[2]);
 
 export function inlineMermaid(page, loader) {
-  const html = page.replace(MERMAID_SCRIPTS, '');
+  const span = inlinedSpan(page);
+  const html = span ? page.slice(0, span[0]) + page.slice(span[1]) : page;
   if (mermaidBlocks(html).length === 0) return html;
   if (!loader) throw new Error('the page has mermaid diagrams, and drawing them needs the browse skill (its mermaid-loader.mjs) installed beside this one; install it, or redraw the diagrams as inline SVG');
   const end = html.lastIndexOf('</body>');
   if (end < 0) throw new Error('the page has no </body> to put the diagram runtime before');
   // The template's theme switch sets html[data-theme] for Light and Dark and removes
   // it for System, where the OS setting decides and changes without touching <html>.
-  const scripts = `<script ${MERMAID_MARK}>
+  const scripts = `${OPEN}
+<script>
 ${loader.MERMAID_RUNTIME}
 window.explainDiffMermaid = function (mermaid) {
   var root = document.documentElement;
@@ -94,7 +116,8 @@ window.explainDiffMermaid = function (mermaid) {
   });
 };
 </script>
-${loader.mermaidLoader('window.explainDiffMermaid', MERMAID_MARK)}
+${loader.mermaidLoader('window.explainDiffMermaid')}
+${CLOSE}
 `;
   return html.slice(0, end) + scripts + html.slice(end);
 }
