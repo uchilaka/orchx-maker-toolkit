@@ -21,7 +21,16 @@ import { findBareRefs } from '../lib/scan.mjs';
 import { loadConfig, stateDir } from '../lib/config.mjs';
 
 // Bash commands that publish markdown somewhere a reader will see it.
-const POSTING = /\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh\s+api\b|notion-publish-md/;
+const POSTING = /\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|notion-publish-md/;
+// gh api posts only when it sends something: fields or a request body, and no forced
+// GET (with -X GET, fields become query parameters). A read that merely mentions an id,
+// in a search query or a --jq filter, must not be blocked.
+const GH_API = /\bgh\s+api\b/;
+const API_SENDS = /(?<=\s)(?:-[fF]|--field|--raw-field|--input)(?=[\s=]|\w+=)/;
+const API_GET = /(?<=\s)(?:-X|--method)[\s=]*['"]?GET\b/i;
+const posts = (command) =>
+  POSTING.test(command)
+  || (GH_API.test(command) && API_SENDS.test(command) && !API_GET.test(command));
 
 // MCP input keys whose values are markdown. Others (title, issueId, team, ...) are
 // plain fields where a link can't render, so an id there is correct as it is.
@@ -62,7 +71,7 @@ function readIfFile(file, cwd) {
 }
 
 function bashTexts(command, cwd) {
-  if (!POSTING.test(command)) return [];
+  if (!posts(command)) return [];
   const texts = [command.replace(TITLE_ARG, ' ')];
   // -F means --body-file for gh pr/issue, but a key=value field for gh api.
   for (const m of command.matchAll(BODY_FILE)) {

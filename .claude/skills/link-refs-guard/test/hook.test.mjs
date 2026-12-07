@@ -106,6 +106,28 @@ test('gh api with a -f body field is scanned', () => {
   assert.strictEqual(r.status, 2);
 });
 
+test('gh api reads are not scanned: they post nothing', () => {
+  for (const command of [
+    "gh api -X GET search/issues -f q='repo:acme/widgets LAR-9'",
+    "gh api --method=GET search/issues -f q='#32'",
+    `gh api repos/acme/widgets/pulls/32/comments --jq '.[] | select(.body | contains("#3"))'`,
+    'gh api repos/acme/widgets/issues/9 # LAR-9',
+  ]) {
+    assert.strictEqual(bash(command).status, 0, command);
+  }
+});
+
+test('gh api writes are scanned, however the method is spelled', () => {
+  for (const command of [
+    "gh api repos/acme/widgets/issues/3/comments -F body='same as #4'",
+    "gh api repos/acme/widgets/issues/3/comments --raw-field body='same as #4'",
+    "gh api -X PATCH repos/acme/widgets/issues/3 --field body='same as #4'",
+    "gh api --method POST repos/acme/widgets/issues/3/comments -f body='same as #4'",
+  ]) {
+    assert.strictEqual(bash(command).status, 2, command);
+  }
+});
+
 test('notion-publish-md.py reads its markdown argument', () => {
   writeFileSync(path.join(repo, 'doc.md'), '# Doc\n\nShipped in #61\n');
   const r = bash('python3 ~/.claude/scripts/notion-publish-md.py doc.md --page-id abc');
