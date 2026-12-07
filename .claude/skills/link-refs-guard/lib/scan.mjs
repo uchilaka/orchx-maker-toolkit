@@ -12,8 +12,11 @@
 const MASKS = [
   // Fenced code: ``` or ~~~ to the matching closing fence, or to the end when unclosed.
   /^(```|~~~)[^\n]*\n[\s\S]*?(?:^\1[^\n]*$|(?![\s\S]))/gm,
-  // Inline code, with any run of backticks as the delimiter.
-  /(`+)[\s\S]*?\1/g,
+  // Inline code, with any run of backticks as the delimiter. A span closes on a run of
+  // exactly the same length (CommonMark), and the lookarounds pin each run to its full
+  // length: without them the engine retries every shorter run at every start, which is
+  // cubic in a long run of backticks.
+  /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g,
   // Markdown links, image links included: [text](url).
   /!?\[[^\]\n]*\]\([^)\n]*\)/g,
   // HTML anchors, text and all.

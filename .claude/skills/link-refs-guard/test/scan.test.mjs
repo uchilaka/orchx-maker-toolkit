@@ -38,6 +38,8 @@ const MUST_NOT_MATCH = [
   ['autolink', '<https://linear.app/acme/issue/LAR-5>'],
   ['html anchor', '<a href="https://x.dev">LAR-5</a>'],
   ['inline code', 'the branch `LAR-601/revert-path-eval` and `#12`'],
+  ['double-backtick code', 'use ``gh pr view #32`` here'],
+  ['a backtick inside double-backtick code', '``a ` #1`` done'],
   ['fenced code', '```bash\ngh pr view #32\necho LAR-1\n```'],
   ['tilde fence', '~~~\n#5\n~~~'],
   ['hex colour', 'color: #fff; border: #a0b1c2'],
@@ -86,4 +88,14 @@ test('with no repo known, a PR number still flags, with no URL', () => {
 
 test('with no trackers configured, ticket ids are not checked', () => {
   assert.deepStrictEqual(refs('LAR-9 and #3', { repo: 'acme/widgets', trackers: {} }), ['#3']);
+});
+
+// The inline-code mask once backtracked over every start and run length: 8k backticks
+// then 8k letters took 3 s, and 50k chars outran the hook's timeout, which lets the call
+// through unchecked.
+test('a long run of backticks is scanned in linear time', () => {
+  const text = `${'`'.repeat(8000)}${'a'.repeat(8000)} #12`;
+  const started = performance.now();
+  assert.deepStrictEqual(refs(text), ['#12']);
+  assert.ok(performance.now() - started < 500, 'took longer than 500 ms');
 });
