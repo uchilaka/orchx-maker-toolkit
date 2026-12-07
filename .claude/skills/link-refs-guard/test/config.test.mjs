@@ -1,5 +1,6 @@
 // The config parser. It fails open, so a line it can't read is a setting silently
-// lost: these tests pin what it accepts. Run from the repo root:
+// lost: these tests pin what it accepts, including the `linear:` block that names a
+// Linear workspace and its team keys once. Run from the repo root:
 //   node --test '.claude/skills/link-refs-guard/test/*.test.mjs'
 import { test } from 'node:test';
 import assert from 'node:assert';
@@ -33,3 +34,69 @@ const CASES = [
 for (const [name, text, want] of CASES) {
   test(`parses: ${name}`, () => assert.deepStrictEqual(parseConfig(text), want));
 }
+
+const LAR_URL = 'https://linear.app/acme/issue/{id}';
+
+test('linear: with an inline team list derives a tracker per team', () => {
+  const config = parseConfig('linear:\n  workspace: acme\n  teams: [LAR, OPS]\n');
+  assert.deepStrictEqual(config.trackers, {
+    LAR: LAR_URL,
+    OPS: 'https://linear.app/acme/issue/{id}',
+  });
+});
+
+test('linear: with a block team list derives a tracker per team', () => {
+  const config = parseConfig('linear:\n  workspace: acme\n  teams:\n    - LAR\n    - "OPS"\n');
+  assert.deepStrictEqual(Object.keys(config.trackers), ['LAR', 'OPS']);
+});
+
+test('linear: sits beside trackers: for other trackers', () => {
+  const config = parseConfig([
+    'linear:',
+    '  workspace: acme',
+    '  teams: [LAR]',
+    'trackers:',
+    '  LWS:',
+  ].join('\n'));
+  assert.deepStrictEqual(config.trackers, { LAR: LAR_URL, LWS: '' });
+});
+
+test('an explicit trackers: entry wins over the derived one, in either order', () => {
+  const explicit = 'https://example.test/{id}';
+  for (const text of [
+    `linear:\n  workspace: acme\n  teams: [LAR]\ntrackers:\n  LAR: ${explicit}\n`,
+    `trackers:\n  LAR: ${explicit}\nlinear:\n  workspace: acme\n  teams: [LAR]\n`,
+  ]) {
+    assert.strictEqual(parseConfig(text).trackers.LAR, explicit);
+  }
+});
+
+test('teams with no workspace are still checked, with no link to suggest', () => {
+  assert.deepStrictEqual(parseConfig('linear:\n  teams: [LAR]\n').trackers, { LAR: '' });
+});
+
+test('a workspace with no teams adds no prefix', () => {
+  assert.deepStrictEqual(parseConfig('linear:\n  workspace: acme\n').trackers, {});
+});
+
+test('a team key that is not a ticket prefix is ignored', () => {
+  // A key the scanner would turn into a pattern must be letters only, or a typo like
+  // `LA R` or `.*` could widen what gets flagged.
+  const config = parseConfig('linear:\n  workspace: acme\n  teams: [LAR, "la r", ".*", lar]\n');
+  assert.deepStrictEqual(Object.keys(config.trackers), ['LAR']);
+});
+
+test('a workspace slug with URL characters is not spliced into the link', () => {
+  const config = parseConfig('linear:\n  workspace: acme/evil?x=\n  teams: [LAR]\n');
+  assert.deepStrictEqual(config.trackers, { LAR: '' });
+});
+
+test('keys after the linear: block are read at the top level again', () => {
+  const config = parseConfig('linear:\n  workspace: acme\n  teams: [LAR]\nstop_max_blocks: 5\n');
+  assert.strictEqual(config.stop_max_blocks, 5);
+});
+
+test('the existing trackers-only config still parses the same', () => {
+  const config = parseConfig(`trackers:\n  LAR: ${LAR_URL}\n  LWS:\nstop_max_blocks: 1\n`);
+  assert.deepStrictEqual(config, { trackers: { LAR: LAR_URL, LWS: '' }, stop_max_blocks: 1 });
+});

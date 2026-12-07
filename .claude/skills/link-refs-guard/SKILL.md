@@ -18,7 +18,7 @@ PreToolUse rather than PostToolUse: after the tool runs, the comment is already 
 ## What counts as a bare reference
 
 - **`#<digits>`**, not glued to a word, `/` or `&`: `#32` counts, `C#7`, `owner/repo#12`, `&#123;` and `#fff` don't. The suggested URL comes from the cwd's `origin` remote, as `/pull/N`; the message names the `/issues/N` form too, since a number alone can't say which.
-- **`<PREFIX>-<digits>`** for each prefix in `trackers:` only. Nothing is checked until a prefix is configured, because a generic pattern flags `UTF-8` and `SHA-256`. An id glued to `/`, `-` or a word character (a branch `LAR-601/slug`, a file `LAR-601_PR-61.md`) is left alone.
+- **`<PREFIX>-<digits>`** for each team in `linear:` and each prefix in `trackers:` only. Nothing is checked until a prefix is configured, because a generic pattern flags `UTF-8` and `SHA-256`. An id glued to `/`, `-` or a word character (a branch `LAR-601/slug`, a file `LAR-601_PR-61.md`) is left alone.
 - **Never checked:** text inside a markdown link (inline or reference-style, and a `[label]: url` definition), an HTML anchor, a URL, inline code or a code fence, and fields where a link can't render: PR titles, and every MCP field other than the markdown ones in row B (so `title`, `name`, `issueId`).
 - **Not checkable:** "link reachable web docs" has no pattern to match, so that half of the rule stays in `CLAUDE.md`.
 
@@ -27,10 +27,15 @@ PreToolUse rather than PostToolUse: after the tool runs, the comment is already 
 `~/.config/link-refs-guard/config.yml`. A missing file means the defaults:
 
 ```yaml
-# One line per ticket prefix to check. {id} becomes the full id (LAR-9).
-# A prefix with an empty URL is still checked; the message just can't suggest a link.
+# Linear: each team key is checked and linked to https://linear.app/<workspace>/issue/<id>.
+linear:
+  workspace: <workspace>
+  teams: [LAR]
+# Any other prefix, with its own URL template. {id} becomes the full id (LWS-9).
+# An empty URL is still checked; the message just can't suggest a link.
+# An entry here wins over a Linear team of the same name.
 trackers:
-  LAR: https://linear.app/<workspace>/issue/{id}
+  LWS:
 # Times the Stop hook sends one reply back before letting it through. 0 = warn only.
 stop_max_blocks: 2
 ```
