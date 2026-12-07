@@ -101,6 +101,40 @@ const CASES = [
     `${ACME_LAR}stop_max_blocks: 5\n`,
     { trackers: { LAR: ACME_URL }, stop_max_blocks: 5 },
   ],
+  [
+    'quoted team keys and a quoted workspace',
+    `linear:\n  workspace: "acme"\n  teams: ["LAR", 'OPS']\n`,
+    { trackers: { LAR: ACME_URL, OPS: ACME_URL }, stop_max_blocks: 2 },
+  ],
+
+  // Section tracking: a stray `- item` or indented key must not become a team.
+  [
+    'a list item after the teams list has closed',
+    'linear:\n  workspace: acme\n  teams:\n    - LAR\nstop_max_blocks: 1\n  - OPS\n',
+    { trackers: { LAR: ACME_URL }, stop_max_blocks: 1 },
+  ],
+  ['a list item after an inline team list', `${ACME_LAR}    - OPS\n`, { trackers: { LAR: ACME_URL }, stop_max_blocks: 2 }],
+  [
+    'a list item under another linear: key',
+    'linear:\n  workspace: acme\n  other:\n    - OPS\n  teams: [LAR]\n',
+    { trackers: { LAR: ACME_URL }, stop_max_blocks: 2 },
+  ],
+  [
+    'a list item at column 0 after the teams list',
+    'linear:\n  workspace: acme\n  teams:\n    - LAR\n- OPS\n',
+    { trackers: { LAR: ACME_URL }, stop_max_blocks: 2 },
+  ],
+  ['a list item under trackers:', 'trackers:\n  LWS:\n  - OPS\n', { trackers: { LWS: '' }, stop_max_blocks: 2 }],
+  [
+    'an indented teams: line after the linear map has closed',
+    'linear:\n  workspace: acme\nstop_max_blocks: 1\n  teams: [LAR]\n',
+    { trackers: {}, stop_max_blocks: 1 },
+  ],
+  [
+    'an indented prefix after the trackers map has closed',
+    'trackers:\n  LWS:\nstop_max_blocks: 1\n  OPS: https://x/{id}\n',
+    { trackers: { LWS: '' }, stop_max_blocks: 1 },
+  ],
 ];
 
 for (const [name, text, want] of CASES) {
