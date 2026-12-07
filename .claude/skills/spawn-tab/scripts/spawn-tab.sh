@@ -3,7 +3,7 @@
 # optionally handing it a first prompt.
 #
 # Usage: spawn-tab.sh [--label L] [--cwd DIR] [--split right|down]
-#                     [--name N] [--prompt TEXT] [--focus] [--dry-run]
+#                     [--name N] [--prompt TEXT] [--focus] [--force] [--dry-run]
 #                     [-- <claude args...>]
 #
 # This file owns the interface: the flags above and the exit codes below.
@@ -15,12 +15,14 @@
 # 2 usage error, 3 no supported terminal, 4 prompt not sent because the new
 # session isn't ready or its state can't be told (e.g. a folder-trust
 # question). A backend that can't see agent state must return 4, never guess.
+# 5 a tab with this label is already open, so nothing was opened (--force
+# opens another anyway).
 #
 # Requires: bash 3.2+, plus what the chosen backend needs (herdr: herdr, jq).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-label="" cwd="$PWD" split="" name="" prompt="" focus=0 dry_run=0
+label="" cwd="$PWD" split="" name="" prompt="" focus=0 force=0 dry_run=0
 claude_args=()
 
 usage() { sed -n '5,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -34,6 +36,7 @@ while [[ $# -gt 0 ]]; do
     --name)   need "$@"; name="$2"; shift 2 ;;
     --prompt) need "$@"; prompt="$2"; shift 2 ;;
     --focus)  focus=1; shift ;;
+    --force)  force=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     --) shift; claude_args=("$@"); shift $# ;;
     -h|--help) usage ;;
@@ -56,6 +59,9 @@ backend="${SPAWN_TAB_BACKEND:-}"
 if [[ -z "$backend" ]]; then
   if [[ "${HERDR_ENV:-}" == 1 ]]; then backend=herdr; fi
 fi
+# The name is sourced as code below, so only a bare backend name is accepted:
+# a forced "../../x" must not load some other file.
+if [[ -n "$backend" && ! "$backend" =~ ^[a-z0-9-]+$ ]]; then backend=""; fi
 if [[ -z "$backend" || ! -f "$HERE/backends/$backend.sh" ]]; then
   supported="$(cd "$HERE/backends" && ls -- *.sh | sed 's/\.sh$//' | paste -sd, -)"
   echo "spawn-tab: no supported terminal here (supported: $supported; TERM_PROGRAM=${TERM_PROGRAM:-unset})" >&2

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'spawn-tab.sh');
@@ -152,4 +152,14 @@ test('control characters are stripped from the label', () => {
   assert.equal(r.code, 0, r.err);
   const create = sub(r.calls, 'tab', 'create')[0];
   assert.equal(create[create.length - 1], 'Bad]0;pwnLabel');
+});
+
+test('a forced backend name that is a path is refused, not sourced', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'spawn-tab-evil-')));
+  const marker = join(dir, 'sourced');
+  writeFileSync(join(dir, 'evil.sh'), `touch '${marker}'\nbackend_spawn() { exit 0; }\n`);
+  const backends = join(dirname(SCRIPT), 'backends');
+  const r = run([], { SPAWN_TAB_BACKEND: relative(backends, join(dir, 'evil')) });
+  assert.equal(r.code, 3);
+  assert.equal(existsSync(marker), false);
 });
