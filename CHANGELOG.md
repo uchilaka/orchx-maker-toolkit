@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **`/spawn-tab`:** opens a new terminal tab, or a split pane with `--split`, running Claude Code, and hands it a first prompt or slash command. herdr is the first terminal it supports; elsewhere it exits 3 and opens nothing. If Claude stops at a startup question such as folder trust, it reports that and doesn't send the prompt, rather than answering for you. Terminals are backends under `scripts/backends/`, so adding one doesn't change the skill's flags or exit codes.
+- **`/spawn-tab`:** opens a new terminal tab, or a split pane with `--split`, running Claude Code, and hands it a first prompt or slash command. herdr is the first terminal it supports; elsewhere it exits 3 and opens nothing. If Claude stops at a startup question such as folder trust, it reports that and doesn't send the prompt, rather than answering for you. Terminals are backends under `scripts/backends/`, so adding one doesn't change the skill's flags or exit codes. ([#67](https://github.com/uchilaka/orchx-maker-toolkit/pull/67))
 
 ### Changed
 - **`/triage-findings` step 4c.5:** each retry of a failing fix must be a different fix inside the finding's own files and tests, and it may stop before 3 attempts when none is left, naming what it ruled out. Eval 4 now covers the revert path. ([#61](https://github.com/uchilaka/orchx-maker-toolkit/pull/61))
