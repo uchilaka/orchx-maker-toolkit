@@ -177,6 +177,25 @@ test('Stop: a clean reply resets the block count', () => {
   assert.strictEqual(JSON.parse(stop(bad).stdout).decision, 'block');
 });
 
+// last_assistant_message is what current Claude Code sends; the transcript is the
+// fallback for versions that don't.
+test('Stop: last_assistant_message is checked when there is no transcript', () => {
+  const r = run('stop', { session_id: 's1', cwd: repo, last_assistant_message: 'Merged #61.' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).decision, 'block');
+});
+
+test('Stop: last_assistant_message wins over the transcript', () => {
+  const r = run('stop', {
+    session_id: 's1',
+    cwd: repo,
+    last_assistant_message: 'All linked.',
+    transcript_path: transcript(user('status?'), said('Merged #61.')),
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout.trim(), '');
+});
+
 test('Stop: a missing transcript fails open', () => {
   const r = stop(path.join(dir, 'nope.jsonl'));
   assert.strictEqual(r.stdout.trim(), '');
