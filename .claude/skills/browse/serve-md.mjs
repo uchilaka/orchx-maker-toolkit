@@ -108,8 +108,8 @@ function overlayDialog() {
 
 // TODO(LAR-567): unit-test the overlay's reopen()/readSaved() rules in the same stub.
 // The rendering logic is a plain inline script, not part of the module, so the tests
-// can run it in a stub DOM; a module importing from a CDN can't run there. The module
-// only imports mermaid and hands it over.
+// can run it in a stub DOM. The loader tag after it only fetches the pinned mermaid and
+// hands it over.
 function mermaidScript(main) {
   if (!main.includes('<pre class="mermaid">')) return "";
   return `<script data-browse-mermaid>

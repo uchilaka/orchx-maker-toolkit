@@ -138,7 +138,7 @@ describe("inlineMermaid", () => {
     assert.equal(scripts(out).length, 2);
     assert.match(out, /window\.mermaidRuntime = function/);
     assert.match(out, /https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\//);
-    assert.match(out, /window\.explainDiffMermaid\(/);
+    assert.match(out, /integrity="sha384-[^"]+" crossorigin="anonymous" data-explain-diff-mermaid onload="window\.explainDiffMermaid\(window\.mermaid\)"/);
     assert.ok(out.indexOf("data-explain-diff-mermaid") > out.indexOf("</pre>"));
     assert.ok(out.trimEnd().endsWith("</body></html>"));
   });

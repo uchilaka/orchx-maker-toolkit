@@ -140,7 +140,7 @@ describe("page shell", () => {
 
   test("mermaid loads, pinned, only on pages that hold a diagram", () => {
     const withDiagram = htmlPage("T", renderMarkdown("```mermaid\nflowchart LR\n  A --> B\n```").html);
-    assert.match(withDiagram, /cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\/mermaid\.esm\.min\.mjs/);
+    assert.match(withDiagram, /cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\/mermaid\.min\.js/);
     assert.doesNotMatch(page, /mermaid/);
   });
 
@@ -334,8 +334,8 @@ describe("mermaid theme script", () => {
     assert.doesNotMatch(htmlPage("T", "<p>x</p>"), /data-browse-mermaid/);
   });
 
-  test("the module script hands the pinned mermaid to browseMermaid instead of auto-rendering", () => {
-    assert.match(diagramPage, /import mermaid from "https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/[^"]+";\s*window\.browseMermaid\(mermaid\);/);
+  test("the loader hands the pinned, hash-checked mermaid to browseMermaid instead of auto-rendering", () => {
+    assert.match(diagramPage, /<script async src="https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/[^"]+" integrity="sha384-[A-Za-z0-9+\/]{64}" crossorigin="anonymous" onload="window\.browseMermaid\(window\.mermaid\)"><\/script>/);
     assert.doesNotMatch(diagramPage, /startOnLoad: true/);
   });
 
