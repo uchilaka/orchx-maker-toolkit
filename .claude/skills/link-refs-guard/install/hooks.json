@@ -8,7 +8,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(cat); case $i in *'gh '*|*notion-publish-md*) printf '%s' \"$i\" | node \"{{SKILL_DIR}}/scripts/link-refs-guard.mjs\" pre;; esac"
+            "command": "i=$(cat); case $i in *'gh '*|*'gh\\t'*|*notion-publish-md*) printf '%s' \"$i\" | node \"{{SKILL_DIR}}/scripts/link-refs-guard.mjs\" pre;; esac"
           }
         ]
       },

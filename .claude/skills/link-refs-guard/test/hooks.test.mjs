@@ -46,6 +46,13 @@ test('the Bash hook blocks a notion publish of a file with a bare ref', () => {
   assert.strictEqual(r.status, 2, r.stderr);
 });
 
+// The pre-filter reads the JSON on stdin, where a tab in the command is the two
+// characters \t, not whitespace.
+test('the Bash hook blocks a gh post whose words are separated by a tab', () => {
+  const r = runHook(bashHook, bashCall('gh\tpr comment 1 --body "see #9"'));
+  assert.strictEqual(r.status, 2, r.stderr);
+});
+
 test('the Bash hook passes a gh post with no bare ref', () => {
   const r = runHook(bashHook, bashCall('gh pr comment 1 --body "all linked"'));
   assert.strictEqual(r.status, 0, r.stderr);
