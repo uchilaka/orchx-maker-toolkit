@@ -41,11 +41,12 @@ function mask(text) {
   return out;
 }
 
-// Not after a word character, & (an HTML entity) or / (owner/repo#12), and not followed
-// by a word character or hyphen, so #123abc and #12-foo aren't PR numbers.
+// Not after a word character, & (an HTML entity), / (owner/repo#12) or another # (##12
+// isn't a reference), and not followed by a word character or hyphen, so #123abc and
+// #12-foo aren't PR numbers.
 const PR = /(?<![\w&/#])#(\d+)(?![\w-])/g;
 
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // config: { repo: 'owner/name' | null, trackers: { PREFIX: 'url template with {id}' | '' } }
 // Returns [{ ref, kind: 'github' | 'ticket', url | null }] in order of first appearance,
@@ -64,7 +65,7 @@ export function findBareRefs(text, config = {}) {
   const prefixes = Object.keys(trackers);
   if (prefixes.length) {
     const ticket = new RegExp(
-      `(?<![\\w/-])(${prefixes.map(escape).join('|')})-(\\d+)(?![\\w/-])`,
+      `(?<![\\w/-])(${prefixes.map(escapeRegExp).join('|')})-(\\d+)(?![\\w/-])`,
       'g',
     );
     for (const m of prose.matchAll(ticket)) {
