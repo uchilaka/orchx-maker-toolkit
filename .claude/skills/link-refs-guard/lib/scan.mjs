@@ -21,8 +21,13 @@ const MASKS = [
   // cubic in a long run of backticks. A span never crosses a blank line, so one stray
   // backtick can't hide the paragraphs after it.
   /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g,
-  // Markdown links, image links included: [text](url).
-  /!?\[[^\]\n]*\]\([^)\n]*\)/g,
+  // Markdown links, image links included: [text](url). The text may hold one level of
+  // brackets of its own, as in [see [x] here](url).
+  /!?\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\]\([^)\n]*\)/g,
+  // Reference-style links, [text][label] and [text][], and the definitions they point
+  // to, [label]: url. A lone [text] is not masked: with no definition it isn't a link.
+  /\[[^\[\]\n]*\]\[[^\[\]\n]*\]/g,
+  /^[ \t]*\[[^\[\]\n]+\]:[ \t]*\S+/gm,
   // HTML anchors, text and all.
   /<a\b[\s\S]*?<\/a>/gi,
   // Autolinks and bare URLs.

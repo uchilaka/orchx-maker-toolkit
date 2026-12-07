@@ -30,6 +30,7 @@ const MUST_MATCH = [
   ['ref in a paragraph between two stray backticks', 'Press the ` key.\n\nMerged #61.\n\nThen run `ls`.', ['#61']],
   ['ref after a longer fence closes', '````\n```\n#1\n````\nthen #2', ['#2']],
   ['ref after an indented fence closes', '- a\n  ```\n  #1\n  ```\n- then #2', ['#2']],
+  ['bracketed ref that is not a link', 'the [#7] item and [LAR-8] too', ['#7', 'LAR-8']],
 ];
 
 const MUST_NOT_MATCH = [
@@ -59,6 +60,9 @@ const MUST_NOT_MATCH = [
   ['empty', ''],
   ['a longer fence wrapping a shorter one', '````md\n```\n#1\n```\n````'],
   ['tilde fence indented in a list', '- step\n  ~~~\n  #2\n  ~~~'],
+  ['reference-style link', 'Fixed in [#7][1] and [LAR-8][].\n\n[1]: https://github.com/acme/widgets/pull/7'],
+  ['link definition', '[LAR-8]: https://linear.app/acme/issue/LAR-8'],
+  ['brackets inside link text', '[see [x] LAR-5](https://a.b/c)'],
 ];
 
 for (const [name, text, want] of MUST_MATCH) {
