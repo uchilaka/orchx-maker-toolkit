@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`/patch-my-hosts` and `/browse` run at low effort.** Both are short, mechanical skills you type yourself, so each sets `effort: low` in its frontmatter. The setting lasts for the rest of the turn that invokes the skill.
+
 ## [0.13.0-alpha] - 2026-12-07
 
 ### Added
