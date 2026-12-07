@@ -27,6 +27,7 @@
 //   - no secret-looking value copied from the diff
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { mermaidBlocks } from './share.mjs';
 
 const MODES = ['summary', 'teach-me', 'expert'];
 const EXPERT_SECTIONS = ['intent', 'delta', 'impact', 'focus', 'questions'];
@@ -115,9 +116,9 @@ export function check(page) {
     });
   }
 
-  const blocks = [...html.matchAll(/<pre\b[^>]*\bclass="[^"]*\bmermaid\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/g)];
-  for (const m of blocks) {
-    if (m[1].includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${m[1].trim().slice(0, 40)})`);
+  const blocks = mermaidBlocks(page);
+  for (const src of blocks) {
+    if (src.includes('<')) problems.push(`a mermaid block contains a raw "<"; write &lt; (near: ${src.trim().slice(0, 40)})`);
   }
   // Both halves: the runtime that draws, and the script that fetches mermaid for it.
   const inlined = [...html.matchAll(/<script\b[^>]*\bdata-explain-diff-mermaid\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[0]).join('');

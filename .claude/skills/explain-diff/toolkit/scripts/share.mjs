@@ -51,7 +51,7 @@ const browseDir = () => process.env.EXPLAIN_DIFF_BROWSE_DIR || join(HERE, '..', 
 // Nothing renders <pre class="mermaid"> for a page: without a loader every diagram
 // shows as its source text. So the page carries its own, and still works once it's
 // published somewhere /browse isn't. The runtime and the mermaid pin are /browse's
-// (browse/mermaid-loader.mjs), inlined rather than linked; `mermaid` is that module,
+// (browse/mermaid-loader.mjs), inlined rather than linked; `loader` is that module,
 // or null when the browse skill isn't installed.
 //
 // Returns the page with the runtime before </body> when it has a mermaid block, and
@@ -59,18 +59,26 @@ const browseDir = () => process.env.EXPLAIN_DIFF_BROWSE_DIR || join(HERE, '..', 
 // safe to re-run after an edit.
 const MERMAID_MARK = 'data-explain-diff-mermaid';
 const MERMAID_SCRIPTS = new RegExp(`<script\\b[^>]*\\b${MERMAID_MARK}\\b[^>]*>[\\s\\S]*?</script>\\n?`, 'g');
-const HAS_MERMAID = /<pre\b[^>]*\bclass="[^"]*\bmermaid\b/;
 
-export function inlineMermaid(page, mermaid) {
+// The source of every mermaid block on the page: what the runtime's `pre.mermaid`
+// selector will draw. Comments and scripts aren't page content (the template's own
+// header comment spells out a block, and quiz data may quote one), so they're dropped
+// first. check-page.mjs counts blocks with this too, so the two can't disagree about
+// whether a page needs the runtime.
+const NOT_CONTENT = /<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>/g;
+const MERMAID_BLOCK = /<pre\b[^>]*\bclass=(["'])(?:(?!\1).)*(?<![\w-])mermaid(?![\w-])(?:(?!\1).)*\1[^>]*>([\s\S]*?)<\/pre>/g;
+export const mermaidBlocks = (page) => [...page.replace(NOT_CONTENT, '').matchAll(MERMAID_BLOCK)].map((m) => m[2]);
+
+export function inlineMermaid(page, loader) {
   const html = page.replace(MERMAID_SCRIPTS, '');
-  if (!HAS_MERMAID.test(html)) return html;
-  if (!mermaid) throw new Error('the page has mermaid diagrams, and drawing them needs the browse skill (its mermaid-loader.mjs) installed beside this one; install it, or redraw the diagrams as inline SVG');
+  if (mermaidBlocks(html).length === 0) return html;
+  if (!loader) throw new Error('the page has mermaid diagrams, and drawing them needs the browse skill (its mermaid-loader.mjs) installed beside this one; install it, or redraw the diagrams as inline SVG');
   const end = html.lastIndexOf('</body>');
   if (end < 0) throw new Error('the page has no </body> to put the diagram runtime before');
   // The template's theme switch sets html[data-theme] for Light and Dark and removes
   // it for System, where the OS setting decides and changes without touching <html>.
   const scripts = `<script ${MERMAID_MARK}>
-${mermaid.MERMAID_RUNTIME}
+${loader.MERMAID_RUNTIME}
 window.explainDiffMermaid = function (mermaid) {
   var root = document.documentElement;
   var system = window.matchMedia("(prefers-color-scheme: dark)");
@@ -86,7 +94,7 @@ window.explainDiffMermaid = function (mermaid) {
   });
 };
 </script>
-${mermaid.mermaidLoader('window.explainDiffMermaid', MERMAID_MARK)}
+${loader.mermaidLoader('window.explainDiffMermaid', MERMAID_MARK)}
 `;
   return html.slice(0, end) + scripts + html.slice(end);
 }

@@ -160,6 +160,25 @@ describe("inlineMermaid", () => {
     assert.equal(inline("<html><body></body></html>", null), "<html><body></body></html>");
   });
 
+  test("a block only named in a comment or a script isn't a diagram", () => {
+    // The template's header comment spells one out, and quiz data may quote one.
+    for (const page of [
+      '<html><body><!-- <pre class="mermaid">x</pre> --></body></html>',
+      '<html><body><script type="application/json">{"q":"<pre class=\\"mermaid\\">x</pre>"}</script></body></html>',
+    ]) {
+      assert.equal(inlineMermaid(page), page);
+      assert.equal(inline(page, null), page, "and needs no browse skill");
+    }
+  });
+
+  test("a block is found however its class is written", () => {
+    for (const pre of [`<pre class='mermaid'>`, '<pre class="diagram mermaid wide">', '<pre id="a" class="mermaid" data-x="1">']) {
+      assert.equal(scripts(inlineMermaid(`<html><body>${pre}flowchart LR</pre></body></html>`)).length, 2, pre);
+    }
+    // A longer class name isn't the mermaid class: the runtime's pre.mermaid skips it.
+    assert.equal(scripts(inlineMermaid('<html><body><pre class="mermaid-like">x</pre></body></html>')).length, 0);
+  });
+
   test("a page with no </body> is refused rather than left without a loader", () => {
     assert.throws(() => inlineMermaid('<pre class="mermaid">flowchart LR</pre>'), /no <\/body>/);
   });
