@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`/triage-findings` never touches a file with uncommitted changes, on any path.** The check lived in the 4b carve-out, which a fix you approve in the batch skips, so approving one could sweep your uncommitted hunks into its commit, or lose them to the revert after 3 failed attempts. It now runs in 4c before every edit: an approved fix in a dirty file isn't applied and gets a `needs attention` line naming the file, and a deferred finding's `TODO` is left out of a dirty file and reported as owed. New eval 5 and a `dirty` fixture check the uncommitted hunk is byte-identical afterwards. ([LAR-719](https://linear.app/larcity-and-affiliates/issue/LAR-719))
+
 ## [0.13.0-alpha] - 2026-12-07
 
 ### Added
