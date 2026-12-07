@@ -6,12 +6,13 @@
 //   share.mjs local <page.html> [--no-open]     serve the page through /browse and open it
 //   share.mjs key --kind K --mode M [--number N | --branch B | --from F --to T | --sha S]
 //                                               print the page key for a target
+//   share.mjs mermaid <page.html>               inline the diagram runtime, in place
 //
 // EXPLAIN_DIFF_STATE_DIR overrides the state root (default
 // ~/.claude/state/explain-diff); EXPLAIN_DIFF_BROWSE_DIR overrides where the
 // sibling browse skill lives. Both exist for tests.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -47,6 +48,85 @@ const stateDir = () => process.env.EXPLAIN_DIFF_STATE_DIR || join(homedir(), '.c
 // share.mjs sits at <skills>/explain-diff/toolkit/scripts, browse at <skills>/browse.
 const browseDir = () => process.env.EXPLAIN_DIFF_BROWSE_DIR || join(HERE, '..', '..', '..', 'browse');
 
+// Nothing renders <pre class="mermaid"> for a page: without a loader every diagram
+// shows as its source text. So the page carries its own, and still works once it's
+// published somewhere /browse isn't. The runtime and the mermaid pin are /browse's
+// (browse/mermaid-loader.mjs), inlined rather than linked; `loader` is that module,
+// or null when the browse skill isn't installed.
+//
+// Returns the page with the runtime before </body> when it has a mermaid block, and
+// without one when it doesn't. A second pass replaces the first's scripts, so it is
+// safe to re-run after an edit.
+//
+// The inlined part sits between two marker comments, as the last thing before
+// </body>, and is found again by that position, never by searching the page for the
+// markers: a page explains a diff, and the diff's text (this file's, say) can hold
+// anything, markers included.
+const OPEN = '<!-- explain-diff:mermaid -->';
+const CLOSE = '<!-- /explain-diff:mermaid -->';
+
+// Where the inlined part starts and ends in the page, or null when it has none.
+function inlinedSpan(page) {
+  const body = page.lastIndexOf('</body>');
+  const close = body < 0 ? -1 : page.lastIndexOf(CLOSE, body);
+  if (close < 0 || page.slice(close + CLOSE.length, body).trim() !== '') return null;
+  const open = page.lastIndexOf(OPEN, close);
+  return open < 0 ? null : [open, body];
+}
+
+// The inlined part itself, for check-page.mjs to inspect; null when the page has none.
+export function inlinedMermaid(page) {
+  const span = inlinedSpan(page);
+  return span ? page.slice(...span) : null;
+}
+
+// The source of every mermaid block on the page: what the runtime's `pre.mermaid`
+// selector will draw. Comments and scripts aren't page content (the template's own
+// header comment spells out a block, and quiz data may quote one), so they're dropped
+// first. check-page.mjs counts blocks with this too, so the two can't disagree about
+// whether a page needs the runtime.
+const NOT_CONTENT = /<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>/g;
+const MERMAID_BLOCK = /<pre\b[^>]*\bclass=(["'])(?:(?!\1).)*(?<![\w-])mermaid(?![\w-])(?:(?!\1).)*\1[^>]*>([\s\S]*?)<\/pre>/g;
+export const mermaidBlocks = (page) => [...page.replace(NOT_CONTENT, '').matchAll(MERMAID_BLOCK)].map((m) => m[2]);
+
+export function inlineMermaid(page, loader) {
+  const span = inlinedSpan(page);
+  const html = span ? page.slice(0, span[0]) + page.slice(span[1]) : page;
+  if (mermaidBlocks(html).length === 0) return html;
+  if (!loader) throw new Error('the page has mermaid diagrams, and drawing them needs the browse skill (its mermaid-loader.mjs) installed beside this one; install it, or redraw the diagrams as inline SVG');
+  const end = html.lastIndexOf('</body>');
+  if (end < 0) throw new Error('the page has no </body> to put the diagram runtime before');
+  // The template's theme switch sets html[data-theme] for Light and Dark and removes
+  // it for System, where the OS setting decides and changes without touching <html>.
+  const scripts = `${OPEN}
+<script>
+${loader.MERMAID_RUNTIME}
+window.explainDiffMermaid = function (mermaid) {
+  var root = document.documentElement;
+  var system = window.matchMedia("(prefers-color-scheme: dark)");
+  return window.mermaidRuntime(mermaid, {
+    isDark: function () {
+      var choice = root.getAttribute("data-theme");
+      return choice ? choice === "dark" : system.matches;
+    },
+    attribute: "data-theme",
+    media: system,
+    event: "explain-diff:mermaid-rendered",
+    label: "explain-diff",
+  });
+};
+</script>
+${loader.mermaidLoader('window.explainDiffMermaid')}
+${CLOSE}
+`;
+  return html.slice(0, end) + scripts + html.slice(end);
+}
+
+export async function loadMermaid() {
+  const file = join(browseDir(), 'mermaid-loader.mjs');
+  return existsSync(file) ? import(pathToFileURL(file).href) : null;
+}
+
 const MODES = ['summary', 'teach-me', 'expert'];
 // The flags each target kind needs for `key`, as [pageKey property, flag name].
 const KEY_FIELDS = {
@@ -62,7 +142,7 @@ const flag = (args, name) => {
   return i < 0 ? undefined : args[i + 1];
 };
 
-function main(argv) {
+async function main(argv) {
   const [cmd, ...args] = argv;
   if (cmd === 'key') {
     const kind = flag(args, 'kind');
@@ -93,7 +173,16 @@ function main(argv) {
     const r = spawnSync(process.execPath, [ctl, 'ensure', page, ...(args.includes('--no-open') ? [] : ['--open'])], { stdio: 'inherit' });
     return r.status ?? 1;
   }
-  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ...)');
+  if (cmd === 'mermaid') {
+    const page = args[0];
+    if (!page || args.length > 1) { console.error('usage: share.mjs mermaid <page.html>'); return 2; }
+    let html;
+    try { html = readFileSync(page, 'utf8'); } catch (e) { console.error(`can't read ${page}: ${e.message}`); return 2; }
+    const out = inlineMermaid(html, await loadMermaid());
+    if (out !== html) writeFileSync(page, out);
+    return 0;
+  }
+  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html>)');
   return 2;
 }
 
@@ -101,5 +190,5 @@ function main(argv) {
 // global install creates they differ, so compare real paths.
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 if (isMain) {
-  try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exitCode = 1; }
+  try { process.exitCode = await main(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

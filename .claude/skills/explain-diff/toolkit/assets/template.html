@@ -26,8 +26,10 @@
     section#terms      terms, one clause each (drop the section if none)
     section#quiz       questions live in the quiz-data JSON below
 
-  Diagrams: <pre class="mermaid"> renders natively in artifacts. Escape <
-  and & inside it. Inline SVG takes its colors from the tokens below.
+  Diagrams: nothing draws a <pre class="mermaid"> by itself, so this file
+  shows diagram source until `share.mjs mermaid <page>` inlines the runtime
+  that draws them (the checker refuses a page without it). Escape < and &
+  inside a block. Inline SVG takes its colors from the tokens below.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

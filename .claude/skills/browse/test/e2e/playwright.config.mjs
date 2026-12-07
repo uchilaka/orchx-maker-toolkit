@@ -1,13 +1,23 @@
 import { defineConfig, devices } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { inlineMermaid } from "../../../explain-diff/toolkit/scripts/share.mjs";
+import * as mermaid from "../../mermaid-loader.mjs";
 
 // serve-md writes a registry entry under $HOME/.claude/state/browse/ once it's
 // listening. A throwaway HOME keeps test runs out of the real registry, where they'd
 // show up as a server for the user's /browse to find.
 const home = mkdtempSync(join(tmpdir(), "browse-e2e-home-"));
 const PORT = 4790;
+
+// explain-diff.spec.mjs's page: /explain-diff's template with the diagram runtime
+// inlined, as a finished page has it. Built here, before the server starts, and only
+// when it would change: the server reloads every open page when a file in fixtures/
+// is written, and this file is loaded again by each worker, mid-run.
+const explainDiffPage = resolve(import.meta.dirname, "fixtures/explain-diff-page.html");
+const built = inlineMermaid(readFileSync(resolve(import.meta.dirname, "../../../explain-diff/toolkit/assets/template.html"), "utf8"), mermaid);
+if (!existsSync(explainDiffPage) || readFileSync(explainDiffPage, "utf8") !== built) writeFileSync(explainDiffPage, built);
 
 export default defineConfig({
   testDir: ".",

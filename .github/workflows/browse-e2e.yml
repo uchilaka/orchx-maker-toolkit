@@ -1,17 +1,21 @@
 name: Browse e2e
 
-# Only when /browse, this workflow or mise.toml changes: the suite downloads Chromium
-# and loads mermaid from a CDN, which every other PR shouldn't pay for.
+# Only when /browse, /explain-diff's toolkit (its pages inline /browse's diagram
+# runtime, and one spec renders its template), this workflow or mise.toml changes: the
+# suite downloads Chromium and loads mermaid from a CDN, which every other PR shouldn't
+# pay for.
 on:
   pull_request:
     paths:
       - ".claude/skills/browse/**"
+      - ".claude/skills/explain-diff/toolkit/**"
       - ".github/workflows/browse-e2e.yml"
       - "mise.toml" # the test:browse-e2e task and the Node version
   push:
     branches: [main]
     paths:
       - ".claude/skills/browse/**"
+      - ".claude/skills/explain-diff/toolkit/**"
       - ".github/workflows/browse-e2e.yml"
       - "mise.toml" # the test:browse-e2e task and the Node version
 
