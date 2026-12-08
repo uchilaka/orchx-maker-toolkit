@@ -24,7 +24,7 @@ Every finding is a line in the doc's `## Findings` that starts with a stoplight 
 Check these before anything else. A failed check stops the run with what you found; don't fix it for the user.
 
 - **The right branch is checked out.** `git branch --show-current` must equal the PR's `headRefName`, or for a branch-only doc, its `Branch` row. Otherwise stop and offer `gh pr checkout <n>` (GitLab: `glab mr checkout <n>`). Verifying or committing against any other branch gives wrong verdicts and commits onto the wrong branch.
-- **Note which files are dirty** (`git status --porcelain`). A fix never touches a file with uncommitted changes: 4b holds that finding for the batch instead, so a restore can't wipe the user's edits and a commit can't sweep them in.
+- **Note which files are dirty** (`git status --porcelain`). Nothing this skill writes touches one: 4c holds the fix, and 5b skips the `TODO`.
 
 ## Step 1: Recommend
 
@@ -33,6 +33,8 @@ Check these before anything else. A failed check stops the run with what you fou
 Send every non-praise finding, with its location, severity and description, plus the PR context, to the `review-triage` agent. It returns fix now / defer / dismiss and a reason for each. It recommends; it doesn't decide.
 
 If the doc already has **Triage** lines (a re-run), skip findings that already carry `Fixed in <sha>`, a ticket, or a dismissal, and say how many were skipped. Findings marked `needs attention` are triaged again.
+
+<!-- TODO(LAR-721): a re-run turns an unvalidated commit's `needs attention` into "already fixed at HEAD", which opens the ship-check gate unvalidated. -->
 
 <!-- TODO(LAR-606): check a Fixed-in SHA is an ancestor of HEAD before skipping it. -->
 
@@ -74,7 +76,6 @@ Print the table, with a quote of the code behind each verdict, then keep going.
 
 Hold a VALID finding for Step 5, without applying it, when its fix would:
 
-- touch a file with uncommitted changes (Step 0),
 - touch a file that defines what commands run: `package.json` scripts, `mise.toml` or `.mise/`, a `Makefile`, `CLAUDE.md`, anything under `.claude/`, `.github/`, `.husky/` or `.git/hooks`, `.envrc`, or a lockfile,
 - change a public interface (an exported function's signature, an API route or payload, a CLI flag, a skill's arguments),
 - change a schema or add a migration,
@@ -95,11 +96,17 @@ Security findings are exempt from the more-than-3-files rule only. When held, th
 
 Then for each VALID finding that 4b didn't hold, one at a time. When one finding's test depends on another's fix, apply the fix first.
 
+**No dirty files, on any path.** Before this run's first write to a file, on a first attempt or on a retry that reaches a file it hasn't written yet, run `git status --porcelain --ignored` over the whole tree and look for the file in the output: its repo-relative path as git spells it, or a directory above it. Don't pass the path to `git status`: a pathspec that doesn't match (a `file:line` location, the wrong case, a gitignored file) prints nothing, which reads as clean. Take the path from the code you read in 4a, not from the finding's text. A listed file holds the user's uncommitted work, since this run hasn't written it yet: don't edit, stage or restore it, and don't stash to get around it, so the fix's restore can't wipe the user's edits and its commit doesn't stage them. A file that passed is the run's own from then on, so a retry may edit it again and step 5 may restore it. Only files that passed are ever staged or restored. For a listed file in Step 4, hold the finding for Step 5 and name the file. When the user has already approved the fix (5b), write its `needs attention` **Triage** line (Step 6 format) and move on: the fix waits until the user commits or stashes that work and runs the skill again. Evals 4 and 5 cover this.
+
+<!-- TODO(LAR-728): re-check a file before staging or restoring it, catch a commit hook that stages other files, warn in teammate mode before approval, and record a skipped TODO on the Triage line. -->
+
 1. **Baseline.** Run the chosen checks at `HEAD`, before editing. If they already fail, the fix can't be validated: hold the finding for Step 5 with the failing output.
 2. **Edit.** Re-read the finding's location. If an earlier fix in this run already fixed it, don't make an empty commit: give it the earlier fix's SHA (Step 6 format). Otherwise make the smallest edit that fixes it, touching only the finding's file and its tests.
 3. **Validate** with the same checks.
 4. **Passes:** commit that fix alone, staging only the files it touched. Follow the repo's commit-message convention and name the finding and the review doc in the body. Then write the finding's **Triage** line straight away, with its SHA (Step 6 format).
 5. **Fails:** try a different fix that still touches only the finding's file and its tests. Stop after 3 failed attempts, or sooner when no such fix is left (say which ones you ruled out and why). Then restore the touched files to `HEAD` (`git restore <files>`; they were clean before, so nothing of the user's is lost), write the finding's `needs attention` **Triage** line straight away (Step 6 format), and move on. Eval 4 covers this path.
+
+<!-- TODO(LAR-722): `git restore` fails on a file the attempt created and then reverts nothing; restore tracked files and delete created ones separately. -->
 
 ## Step 5: The user's batch
 
@@ -109,18 +116,18 @@ Put everything that still needs a decision to the user in one message, grouped b
 
 - **Teammate mode**: every finding, with the 4a verdict and its code quote for fix-now ones, and the exact validation command that approving a fix would run on the user's machine (it comes from the teammate's branch). Trace the command to every file that names or defines it: `CLAUDE.md` may name `mise run test` while `mise.toml` defines it, and that task may call a `package.json` script. If the PR's diff changes any file in that chain, say so on its own line above the command, naming each changed file: approving a fix runs what the teammate wrote there.
 - **Own-WIP mode**: defer and dismiss recommendations, findings held in 4b or 4c (security first), OUT-OF-SCOPE findings, questions, and a one-line summary of what was committed, ALREADY-FIXED, INVALID and `needs attention`, with SHAs.
-- **Both**: if anything may be deferred and the Linear team isn't obvious from project memory or `~/CLAUDE.md`, ask for it here.
+- **Both**: for a finding held because its file has uncommitted changes, say that approving it won't apply it until that work is committed or stashed. If anything may be deferred and the Linear team isn't obvious from project memory or `~/CLAUDE.md`, ask for it here.
 
 Let the user answer in prose ("agree on 1 and 3, fix 2 too, drop 4") and turn that into fix now / defer / dismiss per finding. Ask if anything is unclear rather than guessing. This is the user's only decision point: carry out the answer without asking again.
 
 ### 5b. Carry out the answer
 
-- **Fix now**: apply, validate and commit as in 4c, without 4b, since the user has already decided on each. If it can't be validated (no validator, or the baseline already fails), don't loop back to the batch: commit it with `unvalidated: <why>` in the commit body and write its `needs attention` Triage line, so the ship-check gate stays closed until someone checks it.
+- **Fix now**: apply, validate and commit as in 4c (its dirty-file check included), without 4b, since the user has already decided on each. If it can't be validated (no validator, or the baseline already fails), don't loop back to the batch: commit it with `unvalidated: <why>` in the commit body and write its `needs attention` Triage line, so the ship-check gate stays closed until someone checks it.
 - **Defer**, once the user has approved the list:
   - File each as a Linear issue with the `linear` MCP tools (`mcp__linear__save_issue`).
   - Name the PR by its full URL in the body, never a bare `#N`. With no PR, name the branch and the review doc's path.
   - When two or more are deferred, put them under one parent ticket for the PR, following `~/.claude/guides/deferred-tickets.md`.
-  - Add an inline `TODO(<ISSUE-ID>): <summary>` at each location, in the file's comment syntax, and commit those TODOs together.
+  - Add an inline `TODO(<ISSUE-ID>): <summary>` at each location, in the file's comment syntax, and commit those TODOs together. Skip a location whose file has uncommitted changes (the same check as 4c), and name each skipped TODO in the hand-back as owed.
 - **Dismiss**: no change; record the reason.
 
 ## Step 6: Write back
@@ -134,6 +141,7 @@ This skill owns the **Triage** line format. Every triaged finding in the doc end
 | Fixed | ``Fix now — <reason> — Fixed in `<sha>` `` |
 | Fixed by an earlier commit in this run | ``Fix now — <reason> — Fixed in `<earlier sha>` (with <finding>)`` |
 | Failed after at most 3 attempts (sooner once no in-bounds fix is left), or committed unvalidated | `Fix now — <reason> — needs attention: <what was tried, what failed>` |
+| Approved, but its file has uncommitted changes | `Fix now — <reason> — needs attention: <file> has uncommitted changes; commit or stash them, then run again`. Name the file only: never quote the uncommitted work, since this line can be posted to the PR |
 | ALREADY-FIXED in 4a | `Dismissed — already fixed at HEAD: <quoted line>` |
 | INVALID in 4a | `Dismissed — invalid: <evidence>` |
 | Deferred | `Deferred — <reason>`, plus a `**Ticket**: [<ISSUE-ID>](<url>)` line under it |
