@@ -3,12 +3,12 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync, chmodSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline, publishDecision, gatherFacts, parseTarget } from "../scripts/share.mjs";
+import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline, publishDecision, gatherFacts, parseTarget, readConfig } from "../scripts/share.mjs";
 import * as MERMAID from "../../../browse/mermaid-loader.mjs";
 import { build } from "./pages.mjs";
 
@@ -505,7 +505,7 @@ describe("gatherFacts", () => {
   });
   test("a commit only on a second remote is unpushed; on the matching remote it is pushed", async () => {
     const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
-    const remotes = ["remote -v", { stdout: "origin\thttps://github.com/acme/app.git (fetch)\ninternal\tgit@github.com:corp/secret.git (fetch)\n" }];
+    const remotes = ["remote -v", { stdout: "origin\thttps://github.com/acme/app.git (fetch)\ninternal\tgit@github.com:corp/secret.git (fetch)\n" }]; // publish-prep: allow secrets — scp-style git remote URL, not an email
     // A fake git that finds the commit only under `found/`, honouring the --list scope.
     const git = (found) => async (args) => {
       const line = args.join(" ");
@@ -523,7 +523,7 @@ describe("gatherFacts", () => {
   });
   test("an ssh remote URL matches", async () => {
     const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
-    const git = stub([["remote -v", { stdout: "up\tgit@github.com:acme/app.git (fetch)\n" }], ["rev-parse HEAD", { stdout: "x1\n" }], ["status", {}], ["branch -r --contains x1 --list up/*", { stdout: "up/main\n" }]]);
+    const git = stub([["remote -v", { stdout: "up\tgit@github.com:acme/app.git (fetch)\n" }], ["rev-parse HEAD", { stdout: "x1\n" }], ["status", {}], ["branch -r --contains x1 --list up/*", { stdout: "up/main\n" }]]); // publish-prep: allow secrets — scp-style git remote URL, not an email
     assert.equal((await gatherFacts({ kind: "worktree" }, { gh, git })).unpushed, false);
   });
   test("a PR URL on another host is local and asks gh nothing", async () => {
@@ -573,5 +573,205 @@ describe("CLI decide", () => {
     assert.equal(run(["decide", "https://github.com/acme/app"]).status, 2);
     assert.equal(run(["decide", "a..", "--unattended"]).status, 2);
     assert.equal(run(["decide", "one", "two"]).status, 2);
+  });
+});
+
+describe("readConfig", () => {
+  const file = (text) => { const f = join(tmp(), "config.yml"); writeFileSync(f, text); return f; };
+  test("reads explain-diff.pages_repo", () => {
+    assert.deepEqual(readConfig(file("explain-diff:\n  pages_repo: acme/pages # comment\n")), { pagesRepo: "acme/pages" });
+    assert.deepEqual(readConfig(file('other:\n  pages_repo: no/no\nexplain-diff:\n  pages_repo: "acme/pages"\n')), { pagesRepo: "acme/pages" });
+  });
+  test("a missing file or key means the default", () => {
+    assert.deepEqual(readConfig(join(tmp(), "none.yml")), { pagesRepo: null });
+    assert.deepEqual(readConfig(file("explain-diff:\n  other: x\n")), { pagesRepo: null });
+    assert.deepEqual(readConfig(file("other:\n  pages_repo: no/no\n")), { pagesRepo: null });
+  });
+  test("rejects a value that is not owner/name", () => {
+    for (const bad of ["acme", "../x", "a/b/c", "a/.."]) assert.throws(() => readConfig(file(`explain-diff:\n  pages_repo: ${bad}\n`)), /owner\/name/, bad);
+  });
+});
+
+// publish and setup-pages, against a local bare repo standing in for the Pages
+// repo and a fake `gh` first on PATH. The fake logs each call's argv as one JSON
+// line and answers from env. Nothing here reaches GitHub.
+describe("CLI publish and setup-pages", () => {
+  const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+  const git = (args, cwd) => spawnSync("git", args, { encoding: "utf8", cwd, env: { ...process.env, ...GIT_ENV } });
+  const FAKE_GH = `#!/usr/bin/env node
+const { appendFileSync } = require("node:fs");
+const a = process.argv.slice(2);
+appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(a) + "\\n");
+const e = process.env, out = (v) => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); };
+const has = (...w) => w.every((x, i) => a[i] === x);
+if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
+else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
+else if (has("pr", "view")) out({ baseRepository: { owner: { login: "acme" }, name: "app" }, headRepository: { owner: { login: "acme" }, name: "app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "abc1234" });
+else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
+else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
+else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0;
+`;
+  const setup = () => {
+    const root = tmp();
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), FAKE_GH);
+    chmodSync(join(bin, "gh"), 0o755);
+    const remote = join(root, "pages.git");
+    git(["init", "--bare", "-b", "main", remote]);
+    const state = join(root, "state");
+    const log = join(root, "gh.log");
+    const config = join(root, "config.yml");
+    const page = join(root, "page.html");
+    writeFileSync(page, build("summary"));
+    const env = {
+      ...GIT_ENV, PATH: `${bin}:${process.env.PATH}`, FAKE_GH_LOG: log, FAKE_GH_LOGIN: "Octo", EXPLAIN_DIFF_STATE_DIR: state,
+      EXPLAIN_DIFF_CONFIG: config, EXPLAIN_DIFF_PAGES_REMOTE: remote,
+    };
+    const run = (args, extra = {}) => spawnSync(process.execPath, [SHARE, ...args], { encoding: "utf8", env: { ...process.env, ...env, ...extra } });
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const files = () => git(["ls-tree", "-r", "--name-only", "main"], remote).stdout.trim().split("\n").filter(Boolean);
+    const show = (p) => git(["show", `main:${p}`], remote).stdout;
+    return { root, remote, state, config, page, run, calls, files, show };
+  };
+  const PUB = (t, extra = []) => ["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", "--pr", "7", ...extra];
+  const URL = "https://octo.github.io/explainers/acme/app/pr-7-summary.html";
+  const commentCalls = (t) => t.calls().filter((c) => c[0] === "pr" && c[1] === "comment");
+
+  test("publish pushes the page to <owner>/<repo>/<key>.html with the commit message, and prints the URL", () => {
+    const t = setup();
+    const r = t.run(PUB(t));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), `published ${URL}`);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-summary.html"]);
+    assert.equal(git(["log", "-1", "--format=%s", "main"], t.remote).stdout.trim(), "explain: acme/app pr-7-summary");
+  });
+  test("publish injects the noindex meta into the copy and leaves the original alone", () => {
+    const t = setup();
+    const before = readFileSync(t.page, "utf8");
+    assert.ok(!/name="robots"/.test(before));
+    assert.equal(t.run(PUB(t)).status, 0);
+    // The template has no <head> tag, so the tag leads the file.
+    assert.ok(t.show("acme/app/pr-7-summary.html").startsWith('<meta name="robots" content="noindex">\n'));
+    assert.equal(readFileSync(t.page, "utf8"), before);
+  });
+  test("publish puts the noindex meta inside <head> when the page has one", () => {
+    const t = setup();
+    writeFileSync(t.page, `<head lang="en">${readFileSync(t.page, "utf8")}</head>`);
+    assert.equal(t.run(PUB(t)).status, 0);
+    assert.ok(t.show("acme/app/pr-7-summary.html").startsWith('<head lang="en">\n<meta name="robots" content="noindex">'));
+  });
+  test("publish does not add a second robots meta", () => {
+    const t = setup();
+    writeFileSync(t.page, `<meta name="robots" content="noindex,nofollow">\n${readFileSync(t.page, "utf8")}`);
+    assert.equal(t.run(PUB(t)).status, 0);
+    assert.equal((t.show("acme/app/pr-7-summary.html").match(/name="robots"/g) ?? []).length, 1);
+  });
+  test("publish comments the URL on the PR, after the push", () => {
+    const t = setup();
+    assert.equal(t.run(PUB(t)).status, 0);
+    assert.deepEqual(commentCalls(t), [["pr", "comment", "7", "--repo", "acme/app", "--body", `Explainer page for this PR: ${URL}`]]);
+  });
+  test("re-publish skips a comment that already carries the URL", () => {
+    const t = setup();
+    const r = t.run(PUB(t), { FAKE_GH_COMMENTS: JSON.stringify([{ body: `Explainer page for this PR: ${URL}` }]) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(commentCalls(t).length, 0);
+    assert.match(r.stdout, /^published /);
+  });
+  test("republishing the same page twice is not an error", () => {
+    const t = setup();
+    assert.equal(t.run(PUB(t)).status, 0);
+    assert.equal(t.run(PUB(t)).status, 0);
+    assert.equal(git(["rev-list", "--count", "main"], t.remote).stdout.trim(), "1");
+  });
+  test("a config file sets the Pages repo, and its owner is lowercased in the URL", () => {
+    const t = setup();
+    writeFileSync(t.config, "explain-diff:\n  pages_repo: Acme-Docs/site\n");
+    const r = t.run(PUB(t));
+    assert.equal(r.stdout.trim(), "published https://acme-docs.github.io/site/acme/app/pr-7-summary.html");
+    assert.ok(t.calls().some((c) => c[0] === "repo" && c[1] === "view" && c[2] === "Acme-Docs/site"));
+  });
+  test("no config means <gh-user>/explainers", () => {
+    const t = setup();
+    assert.ok(!existsSync(t.config));
+    t.run(PUB(t));
+    assert.ok(t.calls().some((c) => c[0] === "repo" && c[1] === "view" && c[2] === "Octo/explainers" && !c.includes("--json")));
+  });
+  test("a failing comment still exits 0 with the URL, and warns on stderr", () => {
+    const t = setup();
+    const r = t.run(PUB(t), { FAKE_GH_COMMENT_FAIL: "1" });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout.trim(), `published ${URL}`);
+    assert.match(r.stderr, /could not comment/);
+  });
+  test("a page that fails check-page is refused and nothing is pushed", () => {
+    const t = setup();
+    writeFileSync(t.page, build("summary", { placeholders: true }));
+    const r = t.run(PUB(t));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /not published/);
+    assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
+    assert.equal(commentCalls(t).length, 0);
+  });
+  test("a local decision prints `local <path>: <reason>`, pushes nothing and exits 0", () => {
+    const t = setup();
+    const r = t.run(PUB(t), { FAKE_GH_VISIBILITY: "PRIVATE" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^local ${t.page.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: .*private`));
+    assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
+    assert.equal(commentCalls(t).length, 0);
+  });
+  test("--target overrides the PR the gates are checked against", () => {
+    const t = setup();
+    const r = t.run(PUB(t, ["--target", "9"]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(t.calls().some((c) => c[0] === "pr" && c[1] === "view" && c[2] === "9"));
+  });
+  test("attended accepts ask (a draft PR's warning); unattended accepts only auto", () => {
+    const t = setup();
+    // security label: attended asks (the overlay already did), unattended stays local.
+    const env = { FAKE_GH_LABELS: JSON.stringify([{ name: "security" }]) };
+    const un = t.run(PUB(t, ["--unattended"]), env);
+    assert.equal(un.status, 0, un.stderr);
+    assert.match(un.stdout, /^local /);
+    assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
+    const at = t.run(PUB(t), env);
+    assert.match(at.stdout, /^published /);
+  });
+  test("unattended publishes when the decision is auto", () => {
+    const t = setup();
+    const r = t.run(PUB(t, ["--unattended"]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^published /);
+  });
+  test("publish rejects bad usage and an unsafe key", () => {
+    const t = setup();
+    assert.equal(t.run(["publish", t.page, "--owner", "acme"]).status, 2);
+    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "../x"]).status, 1);
+  });
+
+  test("setup-pages refuses unattended and creates nothing", () => {
+    const t = setup();
+    const r = t.run(["setup-pages", "--unattended"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /never create the Pages repo unattended/);
+    assert.equal(t.calls().filter((c) => c[0] === "repo" && c[1] === "create").length, 0);
+  });
+  test("setup-pages creates the repo, commits robots.txt and index.html, and enables Pages from main", () => {
+    const t = setup();
+    const r = t.run(["setup-pages"], { FAKE_GH_NO_PAGES: "1" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(t.calls().filter((c) => c[0] === "repo" && c[1] === "create"), [["repo", "create", "Octo/explainers", "--public"]]);
+    assert.deepEqual(t.files().sort(), ["index.html", "robots.txt"]);
+    assert.equal(t.show("robots.txt"), "User-agent: *\nDisallow: /\n");
+    assert.ok(t.calls().some((c) => c[0] === "api" && c.includes("POST") && c.includes("repos/Octo/explainers/pages")));
+  });
+  test("setup-pages is idempotent: an existing repo is left alone", () => {
+    const t = setup();
+    const r = t.run(["setup-pages"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /already exists/);
+    assert.equal(t.calls().filter((c) => (c[0] === "repo" && c[1] === "create") || c[0] === "api" && c[1] === "-X").length, 0);
   });
 });

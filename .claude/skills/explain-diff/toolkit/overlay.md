@@ -135,6 +135,30 @@ node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" local <page.html>
 
 That runs `check-page.mjs` on the page first and refuses one that fails (exit 1, the problems on stderr): go back to Check, don't work around it. A passing page is served through the `browse` skill (sandboxed) and opened. Pass `--no-open` to serve without opening. If `browse` isn't installed, the script prints `page: <path>` and exits 0, so tell the user where the file is.
 
+### Publish
+
+After the local open, ask the toolkit whether the page may also be published, so a PR's reviewers can open it. Pass the same target Step 2 collected (a PR number or URL, a branch, `A..B`, a sha, or nothing for the working tree):
+
+```bash
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" decide <target>
+```
+
+It prints one JSON line, `{"action": "ask" | "auto" | "local", "reason"?, "warning"?}`, and always exits 0. Act on `action`:
+
+- **`local`:** tell the user `reason` in one line, and don't offer to publish. A private repo, uncommitted work or unpushed commits are decided for them, and asking would only invite a yes the script would refuse anyway.
+- **`ask`:** ask exactly one question, "Also publish to `<url>`?", where `<url>` is `https://<pages-owner, lowercased>.github.io/<pages-name>/<owner>/<repo>/<key>.html` (the Pages repo is `explain-diff.pages_repo` in `~/.config/orchx-maker/config.yml`, default `<your gh login>/explainers`). If the JSON has a `warning`, say it first, in the same message. Publishing makes the page public, so don't publish on anything short of a yes.
+- **`auto`:** only an unattended run gets this, and the attended flow has nothing to ask. Go to the command below.
+
+On a yes, publish:
+
+```bash
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n>]
+```
+
+Pass `--pr <n>` when the target is a PR: the script then posts one comment with the link on that PR, unless a comment with the same link is already there. It re-checks the page and every gate itself, so it can answer `local <path>: <reason>` instead of `published <url>`: report that line as it is, and don't retry. If the push worked but the comment didn't, it still prints `published <url>` and warns on stderr: give the user the link and say the comment is missing.
+
+If `publish` fails because the Pages repo can't be cloned, it doesn't exist yet. Ask once, "Create the public Pages repo `<owner>/<name>` to publish explainers?", and only on a yes run `share.mjs setup-pages` and then `publish` again. It creates the repo, commits a `robots.txt` that disallows crawlers, and enables Pages from `main`. A person has to be in the session: never run `setup-pages` with `--unattended`, which refuses.
+
 ### Report
 
 Keep it short: the page path, the mode and why (when you chose it), the voice cell (`self × newcomer`) or "upstream voice", and the counts `check-page.mjs` prints. Name anything you couldn't explain from evidence, and anything left out (generated files, a concern too small for a card).

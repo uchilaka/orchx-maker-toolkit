@@ -13,12 +13,21 @@
 //                                               <target> is a PR number or URL, a branch, A..B, a
 //                                               sha, or absent for the working tree. Exits 0
 //                                               whatever the decision.
+//   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--unattended]
+//                                               re-check the page and the publish gates, push the
+//                                               page to the Pages repo and comment its URL on the
+//                                               PR. Prints `published <url>` or `local <path>:
+//                                               <reason>`. Never prompts: the overlay asks first.
+//   share.mjs setup-pages [--unattended]        create the public Pages repo (robots.txt, index.html)
+//                                               and enable Pages from main; refuses unattended.
 //
 // EXPLAIN_DIFF_STATE_DIR overrides the state root (default
 // ~/.claude/state/explain-diff); EXPLAIN_DIFF_BROWSE_DIR overrides where the
-// sibling browse skill lives. Both exist for tests.
+// sibling browse skill lives. EXPLAIN_DIFF_CONFIG overrides the config file
+// (default ~/.config/orchx-maker/config.yml) and EXPLAIN_DIFF_PAGES_REMOTE the
+// Pages repo's clone URL. All of them exist for tests.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -281,6 +290,175 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
   return { target, repos, uncommitted, unpushed, isDraft, labels, pagesRepoExists };
 }
 
+// ---- Pages repo: config, push, PR comment ---------------------------------
+
+const configPath = () => process.env.EXPLAIN_DIFF_CONFIG || join(homedir(), '.config', 'orchx-maker', 'config.yml');
+
+// The one key we read, `explain-diff.pages_repo`, from a file of this shape:
+//
+//   explain-diff:
+//     pages_repo: owner/name
+//
+// A missing file or key gives {pagesRepo: null}, and the caller falls back to
+// `<gh-user>/explainers`. Hand-rolled on purpose: one key isn't worth a YAML
+// dependency. A value that isn't owner/name throws, since it would be joined
+// into a URL and a clone path.
+export function readConfig(path = configPath()) {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch { return { pagesRepo: null }; }
+  let inSection = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(#|$)/.test(line)) continue;
+    if (/^\S/.test(line)) { inSection = /^explain-diff\s*:\s*(#.*)?$/.test(line); continue; }
+    const m = inSection && /^\s+pages_repo\s*:\s*(.*?)\s*$/.exec(line);
+    if (!m) continue;
+    const value = m[1].replace(/\s+#.*$/, '').replace(/^(["'])(.*)\1$/, '$2');
+    if (!value) return { pagesRepo: null };
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(value) || value.split('/').some((p) => p === '.' || p === '..')) {
+      throw new Error(`explain-diff.pages_repo must be owner/name, got ${JSON.stringify(value)} in ${path}`);
+    }
+    return { pagesRepo: value };
+  }
+  return { pagesRepo: null };
+}
+
+// The configured Pages repo, or `<gh-user>/explainers`; null when neither is known.
+async function resolvePagesRepo(gh) {
+  const { pagesRepo } = readConfig();
+  if (pagesRepo) return pagesRepo;
+  const login = (await gh(['api', 'user', '--jq', '.login'])).stdout.trim();
+  return login ? `${login}/explainers` : null;
+}
+
+export const pagesUrl = (pagesRepo, owner, repo, key) => {
+  const [pagesOwner, pagesName] = pagesRepo.split('/');
+  return `https://${pagesOwner.toLowerCase()}.github.io/${pagesName}/${segment('owner', owner)}/${segment('repo', repo)}/${segment('key', key)}.html`;
+};
+
+// The copy gets noindex so search engines skip it; the original page is untouched.
+// The template has no <head> tag (it opens with <title>, and the browser makes a
+// head from those leading elements), so without one the tag goes first in the file.
+export function withNoindex(html) {
+  if (/<meta\b[^>]*\bname=["']robots["']/i.test(html)) return html;
+  const head = /<head\b[^>]*>/i.exec(html);
+  const tag = '<meta name="robots" content="noindex">';
+  if (!head) return `${tag}\n${html}`;
+  const at = head.index + head[0].length;
+  return `${html.slice(0, at)}\n${tag}${html.slice(at)}`;
+}
+
+// Runs git in the Pages clone; throws with git's own message on failure.
+const gitIn = (dir) => (args) => {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args[0]} failed in the Pages clone: ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout;
+};
+
+// The Pages clone under the state dir, current with the remote's main. Cloned
+// when absent, updated when present. A brand-new empty remote has no main yet,
+// and then the clone just starts one.
+function syncPagesClone(pagesRepo) {
+  const dir = join(stateDir(), 'pages-repo');
+  const remote = process.env.EXPLAIN_DIFF_PAGES_REMOTE || `https://github.com/${pagesRepo}.git`;
+  if (!existsSync(join(dir, '.git'))) {
+    mkdirSync(dirname(dir), { recursive: true });
+    const r = spawnSync('git', ['clone', remote, dir], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. If the Pages repo doesn't exist yet, run share.mjs setup-pages.`);
+  }
+  const git = gitIn(dir);
+  git(['checkout', '-B', 'main']);
+  const hasMain = spawnSync('git', ['-C', dir, 'ls-remote', '--exit-code', '--heads', 'origin', 'main'], { encoding: 'utf8' }).status === 0;
+  if (hasMain) git(['pull', '--rebase', 'origin', 'main']);
+  return { dir, git };
+}
+
+// Commit what's staged in the clone, if anything, then push main.
+function commitAndPush({ git }, message) {
+  if (git(['status', '--porcelain']).trim() !== '') git(['commit', '-m', message]);
+  git(['push', 'origin', 'HEAD:main']);
+}
+
+// Which args are values of a --flag rather than positionals.
+const positional = (args, valueFlags) => args.filter((a, i) => !a.startsWith('--') && !valueFlags.includes(args[i - 1]));
+
+async function publish(args, gh = spawner('gh')) {
+  const valueFlags = ['--owner', '--repo', '--key', '--pr', '--target'];
+  const unattended = args.includes('--unattended');
+  const [page, ...extra] = positional(args, valueFlags);
+  const [owner, repo, key, pr] = ['owner', 'repo', 'key', 'pr'].map((n) => flag(args, n));
+  if (!page || extra.length || !owner || !repo || !key || (pr !== undefined && !/^\d+$/.test(pr))) {
+    console.error('usage: share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--unattended]');
+    return 2;
+  }
+  segment('owner', owner); segment('repo', repo); segment('key', key);
+
+  // Defense in depth: this re-checks what the overlay already did, so a caller
+  // that skipped a step still can't push a bad or unsafe page. Same as `local`:
+  // check-page runs as its own process.
+  const c = spawnSync(process.execPath, [join(HERE, 'check-page.mjs'), page], { encoding: 'utf8' });
+  if (c.status !== 0) {
+    process.stderr.write(c.stdout + c.stderr);
+    if (c.status === 1) console.error(`not published: ${page} fails check-page. Fix the problems above, then run share.mjs publish again.`);
+    return c.status ?? 1;
+  }
+
+  const pagesRepo = await resolvePagesRepo(gh);
+  if (!pagesRepo) { console.error("publish: can't tell which Pages repo to use: set explain-diff.pages_repo in the config, or sign in with `gh auth login`."); return 1; }
+  const target = parseTarget(flag(args, 'target') ?? pr);
+  // A bare PR number would make gh look in the current directory's repo.
+  if (target.kind === 'pr' && !target.repo) target.repo = `${owner}/${repo}`;
+  const decision = publishDecision({ ...(await gatherFacts(target, { gh, pagesRepo })), unattended });
+  // Attended, the overlay has already asked, so `ask` is a yes. Unattended has
+  // no one to ask, so only `auto` goes through.
+  if (decision.action === 'local' || (unattended && decision.action !== 'auto')) {
+    console.log(`local ${page}: ${decision.reason ?? 'an unattended run publishes only when nothing needs a decision.'}`);
+    return 0;
+  }
+
+  const url = pagesUrl(pagesRepo, owner, repo, key);
+  const clone = syncPagesClone(pagesRepo);
+  const dest = join(clone.dir, owner, repo, `${key}.html`);
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, withNoindex(readFileSync(page, 'utf8')));
+  clone.git(['add', '--', `${owner}/${repo}/${key}.html`]);
+  commitAndPush(clone, `explain: ${owner}/${repo} ${key}`);
+
+  // The push is done, so nothing below may fail the run: the page is live.
+  if (pr !== undefined) {
+    const slug = `${owner}/${repo}`;
+    try {
+      const seen = parseJson(await gh(['pr', 'view', pr, '--repo', slug, '--json', 'comments']));
+      if (!seen) console.error('publish: warning: could not read the PR comments to look for the link; commenting anyway.');
+      if (!(seen?.comments ?? []).some((cm) => String(cm.body).includes(url))) {
+        const r = await gh(['pr', 'comment', pr, '--repo', slug, '--body', `Explainer page for this PR: ${url}`]);
+        if (r.code !== 0) console.error(`publish: warning: pushed the page but could not comment on ${slug}#${pr}. Link: ${url}`);
+      }
+    } catch (e) {
+      console.error(`publish: warning: pushed the page but the PR comment failed: ${e.message}. Link: ${url}`);
+    }
+  }
+  console.log(`published ${url}`);
+  return 0;
+}
+
+async function setupPages(args, gh = spawner('gh')) {
+  if (args.includes('--unattended')) { console.error('setup-pages: never create the Pages repo unattended; run it from a session a person is in.'); return 1; }
+  const pagesRepo = await resolvePagesRepo(gh);
+  if (!pagesRepo) { console.error("setup-pages: can't tell which Pages repo to create: set explain-diff.pages_repo in the config, or sign in with `gh auth login`."); return 1; }
+  if ((await gh(['repo', 'view', pagesRepo])).code === 0) { console.log(`${pagesRepo} already exists; left as it is.`); return 0; }
+  const made = await gh(['repo', 'create', pagesRepo, '--public']);
+  if (made.code !== 0) { console.error(`setup-pages: gh repo create ${pagesRepo} failed.`); return 1; }
+  const clone = syncPagesClone(pagesRepo);
+  writeFileSync(join(clone.dir, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
+  writeFileSync(join(clone.dir, 'index.html'), '<!doctype html>\n<meta name="robots" content="noindex">\n<title>Explainers</title>\n');
+  clone.git(['add', 'robots.txt', 'index.html']);
+  commitAndPush(clone, 'explain: set up the Pages repo');
+  const pages = await gh(['api', '-X', 'POST', `repos/${pagesRepo}/pages`, '-f', 'source[branch]=main', '-f', 'source[path]=/']);
+  if (pages.code !== 0) { console.error(`setup-pages: created ${pagesRepo} and pushed, but enabling Pages failed; enable it from main in the repo's settings.`); return 1; }
+  console.log(`created ${pagesRepo} and enabled Pages from main`);
+  return 0;
+}
+
 // A `decide` argument as the {kind, ...} shape pageKey takes. A bare 7-40 hex
 // string is a sha, so a branch named like one needs `A..B` or a longer name.
 export function parseTarget(arg) {
@@ -371,11 +549,13 @@ async function main(argv) {
     if (rest.length > 1 || rest.some((a) => a.startsWith('--'))) { console.error('usage: share.mjs decide [<target>] [--unattended]'); return 2; }
     let target;
     try { target = parseTarget(rest[0]); } catch (e) { console.error(`decide: ${e.message}`); return 2; }
-    const facts = await gatherFacts(target);
+    const facts = await gatherFacts(target, { pagesRepo: readConfig().pagesRepo ?? undefined });
     console.log(JSON.stringify(publishDecision({ ...facts, unattended })));
     return 0;
   }
-  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html> | decide [<target>] [--unattended])');
+  if (cmd === 'publish') return publish(args);
+  if (cmd === 'setup-pages') return setupPages(args);
+  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html> | decide [<target>] [--unattended] | publish <page.html> --owner O --repo R --key K ... | setup-pages)');
   return 2;
 }
 
