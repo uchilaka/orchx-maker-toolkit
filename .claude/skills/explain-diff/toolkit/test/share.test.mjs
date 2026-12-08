@@ -661,6 +661,20 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     assert.equal(t.run(PUB(t)).status, 0);
     assert.ok(t.show("acme/app/pr-7-summary.html").startsWith('<head lang="en">\n<meta name="robots" content="noindex">'));
   });
+  test("publish keeps <!DOCTYPE html> first and puts the meta after it, in each page shape", () => {
+    const META = '<meta name="robots" content="noindex">';
+    const shapes = [
+      ["doctype and <html>, no head", (b) => `<!DOCTYPE html>\n<html lang="en">${b}</html>`, '<!DOCTYPE html>\n<html lang="en">\n' + META],
+      ["doctype only", (b) => `<!DOCTYPE html>\n${b}`, "<!DOCTYPE html>\n" + META],
+      ["neither", (b) => b, META + "\n"],
+    ];
+    for (const [name, wrap, start] of shapes) {
+      const t = setup();
+      writeFileSync(t.page, wrap(readFileSync(t.page, "utf8")));
+      assert.equal(t.run(PUB(t)).status, 0, name);
+      assert.ok(t.show("acme/app/pr-7-summary.html").startsWith(start), name);
+    }
+  });
   test("publish does not add a second robots meta", () => {
     const t = setup();
     writeFileSync(t.page, `<meta name="robots" content="noindex,nofollow">\n${readFileSync(t.page, "utf8")}`);

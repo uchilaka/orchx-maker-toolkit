@@ -336,14 +336,16 @@ export const pagesUrl = (pagesRepo, owner, repo, key) => {
 };
 
 // The copy gets noindex so search engines skip it; the original page is untouched.
-// The template has no <head> tag (it opens with <title>, and the browser makes a
-// head from those leading elements), so without one the tag goes first in the file.
+// Where the tag goes must not put anything before a doctype, or the browser drops
+// into quirks mode and the layout changes. So: inside <head> when there is one;
+// else right after <html ...> (HTML then puts it in the implied head); else right
+// after the doctype; and only a page with none of those gets it first in the file.
 export function withNoindex(html) {
   if (/<meta\b[^>]*\bname=["']robots["']/i.test(html)) return html;
-  const head = /<head\b[^>]*>/i.exec(html);
   const tag = '<meta name="robots" content="noindex">';
-  if (!head) return `${tag}\n${html}`;
-  const at = head.index + head[0].length;
+  const after = /<head\b[^>]*>/i.exec(html) || /<html\b[^>]*>/i.exec(html) || /<!doctype\b[^>]*>/i.exec(html);
+  if (!after) return `${tag}\n${html}`;
+  const at = after.index + after[0].length;
   return `${html.slice(0, at)}\n${tag}${html.slice(at)}`;
 }
 
