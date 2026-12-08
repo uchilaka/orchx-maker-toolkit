@@ -427,6 +427,19 @@ describe("gatherFacts", () => {
     assert.equal(f.uncommitted, false);
     assert.equal(f.pagesRepoExists, true);
   });
+  test("a URL target passes --repo to gh pr view; a bare number does not", async () => {
+    const git = stub([["branch -r --contains", { stdout: "origin/x" }]]);
+    const gh = stub([["pr view 5", { stdout: pr() }], ...base()]);
+    await gatherFacts(parseTarget("https://github.com/other/thing/pull/5"), { gh, git });
+    assert.ok(gh.calls.some((c) => c.startsWith("pr view 5 --repo other/thing --json")), gh.calls.join("|"));
+    const gh2 = stub([["pr view 5", { stdout: pr() }], ...base()]);
+    await gatherFacts(parseTarget("5"), { gh: gh2, git });
+    assert.ok(gh2.calls.some((c) => c.startsWith("pr view 5 --json")));
+    assert.ok(!gh2.calls.some((c) => c.includes("--repo")));
+  });
+  test("a PR target with a repo still keys as pr-<n>-<mode>", () => {
+    assert.equal(pageKey(parseTarget("https://github.com/o/r/pull/52"), "expert"), "pr-52-expert");
+  });
   test("a dirty tree is ignored for a PR target", async () => {
     const gh = stub([["pr view 5", { stdout: pr() }], ...base()]);
     const git = stub([["status", { stdout: " M x\n" }], ["branch -r --contains", { stdout: "origin/x" }]]);
@@ -496,8 +509,8 @@ describe("parseTarget", () => {
     const cases = [
       [undefined, { kind: "worktree" }],
       ["52", { kind: "pr", number: "52" }],
-      ["https://github.com/acme/app/pull/52", { kind: "pr", number: "52" }],
-      ["https://github.com/acme/app/pull/52/files", { kind: "pr", number: "52" }],
+      ["https://github.com/acme/app/pull/52", { kind: "pr", number: "52", repo: "acme/app" }],
+      ["https://github.com/acme/app/pull/52/files", { kind: "pr", number: "52", repo: "acme/app" }],
       ["main..feat/x", { kind: "range", from: "main", to: "feat/x" }],
       ["abcdef1", { kind: "commit", sha: "abcdef1" }],
       ["0123456789abcdef0123456789abcdef01234567", { kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567" }],

@@ -205,7 +205,9 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
 
   let repos, isDraft = false, labels = [], sha = null;
   if (target.kind === 'pr') {
-    const pr = parseJson(await gh(['pr', 'view', String(target.number), '--json', 'baseRepository,headRepository,isCrossRepository,isDraft,labels,headRefOid']));
+    // A PR URL names its repo; without --repo gh would look in the current directory's.
+    const repoFlag = target.repo ? ['--repo', target.repo] : [];
+    const pr = parseJson(await gh(['pr', 'view', String(target.number), ...repoFlag, '--json', 'baseRepository,headRepository,isCrossRepository,isDraft,labels,headRefOid']));
     if (!pr) {
       // Without the PR we know nothing: unknown visibility and labels both fail closed.
       repos = [{ visibility: null }];
@@ -254,9 +256,9 @@ export function parseTarget(arg) {
   if (arg === undefined) return { kind: 'worktree' };
   if (/^\d+$/.test(arg)) return { kind: 'pr', number: arg };
   if (/^https?:\/\//.test(arg)) {
-    const m = /\/pull\/(\d+)(?:[/?#]|$)/.exec(arg);
+    const m = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#]|$)/.exec(arg);
     if (!m) throw new Error(`not a PR URL: ${arg}`);
-    return { kind: 'pr', number: m[1] };
+    return { kind: 'pr', number: m[3], repo: `${m[1]}/${m[2]}` };
   }
   if (arg.includes('..')) {
     const [from, to, ...rest] = arg.split('..');
