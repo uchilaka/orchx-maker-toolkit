@@ -462,6 +462,13 @@ describe("gatherFacts", () => {
     const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git });
     assert.deepEqual(f.repos.map((r) => r.visibility), [null]);
   });
+  test("a PR is never unpushed once gh finds it, and git isn't asked", async () => {
+    const gh = stub([["pr view 5", { stdout: pr() }], ...base()]);
+    const git = stub([["branch -r --contains", { stdout: "" }]]);
+    const f = await gatherFacts(parseTarget("https://github.com/acme/app/pull/5"), { gh, git });
+    assert.equal(f.unpushed, false);
+    assert.deepEqual(git.calls, []);
+  });
   test("a failed PR lookup gives unknown labels and an unknown repo", async () => {
     const gh = stub([["api user", { stdout: "me" }]]);
     const git = stub([]);

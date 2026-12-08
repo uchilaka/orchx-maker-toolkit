@@ -203,7 +203,7 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
     return typeof v?.visibility === 'string' ? v.visibility : null;
   };
 
-  let repos, isDraft = false, labels = [], sha = null;
+  let repos, isDraft = false, labels = [], sha = null, prFound = false;
   if (target.kind === 'pr') {
     // A PR URL names its repo; without --repo gh would look in the current directory's.
     const repoFlag = target.repo ? ['--repo', target.repo] : [];
@@ -213,6 +213,7 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
       repos = [{ visibility: null }];
       labels = null;
     } else {
+      prFound = true;
       isDraft = Boolean(pr.isDraft);
       labels = Array.isArray(pr.labels) ? pr.labels.map((l) => l.name) : null;
       sha = pr.headRefOid || null;
@@ -229,9 +230,12 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
   }
 
   // "Not on a remote" means no remote-tracking ref contains the commit. An unknown
-  // commit can't be shown to be pushed, so it counts as unpushed.
-  let unpushed = true;
-  if (sha) {
+  // commit can't be shown to be pushed, so it counts as unpushed. A PR's head is on
+  // GitHub by definition, and the page explains the diff as GitHub has it, so a PR
+  // whose lookup succeeded is pushed and local git is never asked (it may not even
+  // be the PR's repo). A failed lookup is refused earlier, by the visibility gate.
+  let unpushed = target.kind === 'pr' ? !prFound : true;
+  if (target.kind !== 'pr' && sha) {
     const r = await git(['branch', '-r', '--contains', sha]);
     unpushed = r.code !== 0 || r.stdout.trim() === '';
   }
