@@ -409,6 +409,8 @@ describe("gatherFacts", () => {
     isCrossRepository: false, isDraft: true, labels: [{ name: "Security-Fix" }], headRefOid: "abc123", ...over,
   });
   const vis = (v) => ({ stdout: JSON.stringify({ visibility: v }) });
+  const ghvis = (v) => ({ stdout: JSON.stringify({ nameWithOwner: "acme/app", visibility: v }) });
+  const ORIGIN = ["remote -v", { stdout: "origin\thttps://github.com/acme/app.git (fetch)\norigin\thttps://github.com/acme/app.git (push)\n" }];
   const base = (extra = []) => [
     ["api user", { stdout: "me\n" }],
     ["repo view me/explainers", {}],
@@ -478,8 +480,8 @@ describe("gatherFacts", () => {
     assert.equal(f.unpushed, true);
   });
   test("a commit on no remote-tracking ref is unpushed", async () => {
-    const gh = stub(base([["repo view --json visibility", vis("PUBLIC")]]));
-    const git = stub([["branch -r --contains abcdef1", { stdout: "\n" }]]);
+    const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
+    const git = stub([ORIGIN, ["rev-parse abcdef1", { stdout: "abcdef1\n" }], ["branch -r --contains abcdef1", { stdout: "\n" }]]);
     const f = await gatherFacts({ kind: "commit", sha: "abcdef1" }, { gh, git });
     assert.equal(f.unpushed, true);
     assert.deepEqual(f.labels, []);
@@ -487,23 +489,57 @@ describe("gatherFacts", () => {
     assert.deepEqual(f.repos.map((r) => r.visibility), ["PUBLIC"]);
   });
   test("a range is judged by its tip; a branch by its own ref", async () => {
-    const gh = stub(base([["repo view --json visibility", vis("PUBLIC")]]));
-    const git = stub([["rev-parse feat/x", { stdout: "f00dfeed\n" }], ["rev-parse b2", { stdout: "b2b2b2b\n" }], ["branch -r --contains", { stdout: "origin/x" }]]);
+    const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
+    const git = stub([ORIGIN, ["rev-parse feat/x", { stdout: "f00dfeed\n" }], ["rev-parse b2", { stdout: "b2b2b2b\n" }], ["branch -r --contains", { stdout: "origin/x" }]]);
     await gatherFacts({ kind: "range", from: "a1", to: "b2" }, { gh, git });
     await gatherFacts({ kind: "branch", branch: "feat/x" }, { gh, git });
-    assert.ok(git.calls.includes("branch -r --contains b2b2b2b"));
-    assert.ok(git.calls.includes("branch -r --contains f00dfeed"));
+    assert.ok(git.calls.includes("branch -r --contains b2b2b2b --list origin/*"));
+    assert.ok(git.calls.includes("branch -r --contains f00dfeed --list origin/*"));
   });
   test("the working tree is uncommitted when status is non-empty, and judged at HEAD", async () => {
-    const gh = stub(base([["repo view --json visibility", vis("PUBLIC")]]));
-    const git = stub([["status --porcelain", { stdout: " M x\n" }], ["rev-parse HEAD", { stdout: "cafe\n" }], ["branch -r --contains cafe", { stdout: "origin/m" }]]);
+    const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
+    const git = stub([ORIGIN, ["status --porcelain", { stdout: " M x\n" }], ["rev-parse HEAD", { stdout: "cafe\n" }], ["branch -r --contains cafe", { stdout: "origin/m" }]]);
     const f = await gatherFacts({ kind: "worktree" }, { gh, git });
     assert.equal(f.uncommitted, true);
     assert.equal(f.unpushed, false);
   });
+  test("a commit only on a second remote is unpushed; on the matching remote it is pushed", async () => {
+    const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
+    const remotes = ["remote -v", { stdout: "origin\thttps://github.com/acme/app.git (fetch)\ninternal\tgit@github.com:corp/secret.git (fetch)\n" }];
+    // A fake git that finds the commit only under `found/`, honouring the --list scope.
+    const git = (found) => async (args) => {
+      const line = args.join(" ");
+      if (line.startsWith("branch -r --contains x1")) return { code: 0, stdout: line.endsWith(`--list ${found}/*`) ? `${found}/feat\n` : "" };
+      if (line.startsWith("rev-parse")) return { code: 0, stdout: "x1\n" };
+      return { code: 0, stdout: remotes[1].stdout };
+    };
+    assert.equal((await gatherFacts({ kind: "branch", branch: "feat" }, { gh, git: git("internal") })).unpushed, true);
+    assert.equal((await gatherFacts({ kind: "branch", branch: "feat" }, { gh, git: git("origin") })).unpushed, false);
+  });
+  test("no git remote matches the repo gh checked: unpushed", async () => {
+    const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
+    const git = stub([["remote -v", { stdout: "origin\thttps://github.com/someone/else.git (fetch)\n" }], ["rev-parse HEAD", { stdout: "x1\n" }], ["status", {}]]);
+    assert.equal((await gatherFacts({ kind: "worktree" }, { gh, git })).unpushed, true);
+  });
+  test("an ssh remote URL matches", async () => {
+    const gh = stub(base([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]));
+    const git = stub([["remote -v", { stdout: "up\tgit@github.com:acme/app.git (fetch)\n" }], ["rev-parse HEAD", { stdout: "x1\n" }], ["status", {}], ["branch -r --contains x1 --list up/*", { stdout: "up/main\n" }]]);
+    assert.equal((await gatherFacts({ kind: "worktree" }, { gh, git })).unpushed, false);
+  });
+  test("a PR URL on another host is local and asks gh nothing", async () => {
+    const gh = stub([]);
+    const git = stub([]);
+    const t = parseTarget("https://ghe.corp.example/acme/app/pull/5");
+    assert.equal(t.host, "ghe.corp.example");
+    const f = await gatherFacts(t, { gh, git });
+    assert.deepEqual([gh.calls, git.calls], [[], []]);
+    const d = publishDecision({ ...f, unattended: true });
+    assert.equal(d.action, "local");
+    assert.match(d.reason, /ghe\.corp\.example/);
+  });
   test("pagesRepo override and a missing pages repo", async () => {
-    const gh = stub([["repo view --json visibility", vis("PUBLIC")]]);
-    const git = stub([["branch -r --contains", { stdout: "o/x" }]]);
+    const gh = stub([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]);
+    const git = stub([ORIGIN, ["rev-parse abc1234", { stdout: "abc1234\n" }], ["branch -r --contains", { stdout: "o/x" }]]);
     const f = await gatherFacts({ kind: "commit", sha: "abc1234" }, { gh, git, pagesRepo: "o/pages" });
     assert.equal(f.pagesRepoExists, false);
     assert.ok(gh.calls.includes("repo view o/pages"));
@@ -516,8 +552,8 @@ describe("parseTarget", () => {
     const cases = [
       [undefined, { kind: "worktree" }],
       ["52", { kind: "pr", number: "52" }],
-      ["https://github.com/acme/app/pull/52", { kind: "pr", number: "52", repo: "acme/app" }],
-      ["https://github.com/acme/app/pull/52/files", { kind: "pr", number: "52", repo: "acme/app" }],
+      ["https://github.com/acme/app/pull/52", { kind: "pr", number: "52", repo: "acme/app", host: "github.com" }],
+      ["https://github.com/acme/app/pull/52/files", { kind: "pr", number: "52", repo: "acme/app", host: "github.com" }],
       ["main..feat/x", { kind: "range", from: "main", to: "feat/x" }],
       ["abcdef1", { kind: "commit", sha: "abcdef1" }],
       ["0123456789abcdef0123456789abcdef01234567", { kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567" }],

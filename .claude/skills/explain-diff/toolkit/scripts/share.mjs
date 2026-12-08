@@ -150,6 +150,8 @@ const isSecurity = (label) => /security/i.test(label);
 // and unattended alike: a person's "yes" doesn't make a private repo's page safe.
 export function publishDecision(facts) {
   const local = (reason) => ({ action: 'local', reason });
+  // Pages publishing is github.com-only, and gh would answer for the wrong host.
+  if (facts.foreignHost) return local(`The PR is on ${facts.foreignHost}, and pages are only published for github.com, so the page stays local.`);
   if (facts.repos.some((r) => r.visibility == null)) {
     return local("gh couldn't confirm the repo's visibility, so the page stays local. Check `gh auth status`, then try again.");
   }
@@ -197,13 +199,31 @@ const slugOf = (repo) => (repo?.nameWithOwner) || (repo?.owner?.login && repo?.n
 // name, anything else (a commit, the working tree) at HEAD or the given sha.
 const headRef = (t) => (t.kind === 'range' ? t.to : t.kind === 'commit' ? t.sha : t.kind === 'branch' ? t.branch : 'HEAD');
 
+// The git remote whose URL is github.com's owner/name, in https or ssh form, or null.
+async function remoteFor(git, slug) {
+  if (!slug) return null;
+  const esc = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const url = new RegExp(`github\\.com[:/]${esc}(?:\\.git)?/?$`, 'i');
+  const r = await git(['remote', '-v']);
+  if (r.code !== 0) return null;
+  for (const line of r.stdout.split('\n')) {
+    const [name, u] = line.split(/\s+/);
+    if (name && u && url.test(u)) return name;
+  }
+  return null;
+}
+
 export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('git'), pagesRepo } = {}) {
+  if (target.host && target.host !== 'github.com') {
+    // Ask nothing: every gh call would go to the default host, not this one.
+    return { target, repos: [], foreignHost: target.host, uncommitted: false, unpushed: false, isDraft: false, labels: [], pagesRepoExists: false };
+  }
   const visibilityOf = async (slug) => {
     const v = parseJson(await gh(['repo', 'view', ...(slug ? [slug] : []), '--json', 'visibility']));
     return typeof v?.visibility === 'string' ? v.visibility : null;
   };
 
-  let repos, isDraft = false, labels = [], sha = null, prFound = false;
+  let repos, isDraft = false, labels = [], sha = null, prFound = false, ghSlug = null;
   if (target.kind === 'pr') {
     // A PR URL names its repo; without --repo gh would look in the current directory's.
     const repoFlag = target.repo ? ['--repo', target.repo] : [];
@@ -223,7 +243,9 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
       for (const slug of slugs) repos.push({ visibility: slug ? await visibilityOf(slug) : null });
     }
   } else {
-    repos = [{ visibility: await visibilityOf(null) }];
+    const v = parseJson(await gh(['repo', 'view', '--json', 'nameWithOwner,visibility']));
+    repos = [{ visibility: typeof v?.visibility === 'string' ? v.visibility : null }];
+    ghSlug = v?.nameWithOwner || null;
     const ref = headRef(target);
     const r = await git(['rev-parse', ref]);
     sha = r.code === 0 ? r.stdout.trim() || null : null;
@@ -236,8 +258,13 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
   // be the PR's repo). A failed lookup is refused earlier, by the visibility gate.
   let unpushed = target.kind === 'pr' ? !prFound : true;
   if (target.kind !== 'pr' && sha) {
-    const r = await git(['branch', '-r', '--contains', sha]);
-    unpushed = r.code !== 0 || r.stdout.trim() === '';
+    // Pushed to the remote of the repo gh judged public, not to just any remote:
+    // a commit only on a private second remote must not count.
+    const remote = await remoteFor(git, ghSlug);
+    if (remote) {
+      const r = await git(['branch', '-r', '--contains', sha, '--list', `${remote}/*`]);
+      unpushed = r.code !== 0 || r.stdout.trim() === '';
+    }
   }
 
   // Only the working-tree target describes uncommitted work; a dirty tree is
@@ -260,9 +287,9 @@ export function parseTarget(arg) {
   if (arg === undefined) return { kind: 'worktree' };
   if (/^\d+$/.test(arg)) return { kind: 'pr', number: arg };
   if (/^https?:\/\//.test(arg)) {
-    const m = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#]|$)/.exec(arg);
+    const m = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#]|$)/.exec(arg);
     if (!m) throw new Error(`not a PR URL: ${arg}`);
-    return { kind: 'pr', number: m[3], repo: `${m[1]}/${m[2]}` };
+    return { kind: 'pr', number: m[4], repo: `${m[2]}/${m[3]}`, host: m[1].toLowerCase() };
   }
   if (arg.includes('..')) {
     const [from, to, ...rest] = arg.split('..');
