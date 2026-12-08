@@ -27,7 +27,7 @@
 // (default ~/.config/orchx-maker/config.yml) and EXPLAIN_DIFF_PAGES_REMOTE the
 // Pages repo's clone URL. All of them exist for tests.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -149,7 +149,7 @@ export async function loadMermaid() {
 const isPublic = (r) => String(r.visibility).toLowerCase() === 'public';
 const isSecurity = (label) => /security/i.test(label);
 
-// facts: {repos: [{visibility}], uncommitted, unpushed, isDraft, labels, unattended,
+// facts: {repos: [{visibility}], checked: [slug] (the repos gh was asked about), uncommitted, unpushed, isDraft, labels, unattended,
 // pagesRepoExists}. `repos` is the base repo, plus the head repo for a fork PR.
 // `labels` null/undefined means the lookup failed (a non-PR target has none, and
 // gatherFacts gives it []).
@@ -225,14 +225,14 @@ async function remoteFor(git, slug) {
 export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('git'), pagesRepo } = {}) {
   if (target.host && target.host !== 'github.com') {
     // Ask nothing: every gh call would go to the default host, not this one.
-    return { target, repos: [], foreignHost: target.host, uncommitted: false, unpushed: false, isDraft: false, labels: [], pagesRepoExists: false };
+    return { target, repos: [], checked: [], foreignHost: target.host, uncommitted: false, unpushed: false, isDraft: false, labels: [], pagesRepoExists: false };
   }
   const visibilityOf = async (slug) => {
     const v = parseJson(await gh(['repo', 'view', ...(slug ? [slug] : []), '--json', 'visibility']));
     return typeof v?.visibility === 'string' ? v.visibility : null;
   };
 
-  let repos, isDraft = false, labels = [], sha = null, prFound = false, ghSlug = null;
+  let repos, isDraft = false, labels = [], sha = null, prFound = false, ghSlug = null, checked = [];
   if (target.kind === 'pr') {
     // A PR URL names its repo; without --repo gh would look in the current directory's.
     const repoFlag = target.repo ? ['--repo', target.repo] : [];
@@ -248,6 +248,7 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
       sha = pr.headRefOid || null;
       // A fork PR publishes the contents of both repos, so both must be public.
       const slugs = [slugOf(pr.baseRepository), ...(pr.isCrossRepository ? [slugOf(pr.headRepository)] : [])];
+      checked = slugs.filter(Boolean);
       repos = [];
       for (const slug of slugs) repos.push({ visibility: slug ? await visibilityOf(slug) : null });
     }
@@ -255,6 +256,7 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
     const v = parseJson(await gh(['repo', 'view', '--json', 'nameWithOwner,visibility']));
     repos = [{ visibility: typeof v?.visibility === 'string' ? v.visibility : null }];
     ghSlug = v?.nameWithOwner || null;
+    checked = ghSlug ? [ghSlug] : [];
     const ref = headRef(target);
     const r = await git(['rev-parse', ref]);
     sha = r.code === 0 ? r.stdout.trim() || null : null;
@@ -287,7 +289,7 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
   }
   if (pagesRepo) pagesRepoExists = (await gh(['repo', 'view', pagesRepo])).code === 0;
 
-  return { target, repos, uncommitted, unpushed, isDraft, labels, pagesRepoExists };
+  return { target, repos, checked, uncommitted, unpushed, isDraft, labels, pagesRepoExists };
 }
 
 // ---- Pages repo: config, push, PR comment ---------------------------------
@@ -336,16 +338,17 @@ export const pagesUrl = (pagesRepo, owner, repo, key) => {
 };
 
 // The copy gets noindex so search engines skip it; the original page is untouched.
-// Where the tag goes must not put anything before a doctype, or the browser drops
-// into quirks mode and the layout changes. So: inside <head> when there is one;
-// else right after <html ...> (HTML then puts it in the implied head); else right
-// after the doctype; and only a page with none of those gets it first in the file.
+// The tag goes at the start of the document, after a leading doctype (anything
+// before a doctype puts the browser in quirks mode). It is never placed by
+// searching for a tag: the page inlines scripts, and `<html>` or `<head>` can
+// appear inside a JS comment there, where an injected newline would end the comment
+// and leave the tag as a syntax error.
 export function withNoindex(html) {
   if (/<meta\b[^>]*\bname=["']robots["']/i.test(html)) return html;
   const tag = '<meta name="robots" content="noindex">';
-  const after = /<head\b[^>]*>/i.exec(html) || /<html\b[^>]*>/i.exec(html) || /<!doctype\b[^>]*>/i.exec(html);
-  if (!after) return `${tag}\n${html}`;
-  const at = after.index + after[0].length;
+  const doctype = /^\uFEFF?\s*<!doctype\b[^>]*>/i.exec(html);
+  if (!doctype) return `${tag}\n${html}`;
+  const at = doctype[0].length;
   return `${html.slice(0, at)}\n${tag}${html.slice(at)}`;
 }
 
@@ -356,22 +359,33 @@ const gitIn = (dir) => (args) => {
   return r.stdout;
 };
 
-// The Pages clone under the state dir, current with the remote's main. Cloned
-// when absent, updated when present. A brand-new empty remote has no main yet,
-// and then the clone just starts one.
+// The Pages clone under the state dir, made to match the configured remote's
+// main exactly. It is a cache, so nothing local is trusted: a changed remote URL
+// is re-pointed, unpushed commits and stray files are discarded, and a remote
+// with no main yet (a brand-new repo) gets a fresh clone.
 function syncPagesClone(pagesRepo) {
   const dir = join(stateDir(), 'pages-repo');
   const remote = process.env.EXPLAIN_DIFF_PAGES_REMOTE || `https://github.com/${pagesRepo}.git`;
-  if (!existsSync(join(dir, '.git'))) {
+  const fresh = () => {
+    rmSync(dir, { recursive: true, force: true });
     mkdirSync(dirname(dir), { recursive: true });
     const r = spawnSync('git', ['clone', remote, dir], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. If the Pages repo doesn't exist yet, run share.mjs setup-pages.`);
-  }
+  };
+  if (!existsSync(join(dir, '.git'))) fresh();
   const git = gitIn(dir);
-  git(['checkout', '-B', 'main']);
+  if (git(['remote', 'get-url', 'origin']).trim() !== remote) git(['remote', 'set-url', 'origin', remote]);
   const hasMain = spawnSync('git', ['-C', dir, 'ls-remote', '--exit-code', '--heads', 'origin', 'main'], { encoding: 'utf8' }).status === 0;
-  if (hasMain) git(['pull', '--rebase', 'origin', 'main']);
-  return { dir, git };
+  if (hasMain) {
+    git(['fetch', 'origin']);
+    git(['checkout', '-f', '-B', 'main', 'origin/main']);
+    git(['reset', '--hard', 'origin/main']);
+  } else {
+    fresh();
+    gitIn(dir)(['checkout', '-B', 'main']);
+  }
+  gitIn(dir)(['clean', '-fdx']);
+  return { dir, git: gitIn(dir) };
 }
 
 // Commit what's staged in the clone, if anything, then push main.
@@ -407,9 +421,14 @@ async function publish(args, gh = spawner('gh')) {
   const pagesRepo = await resolvePagesRepo(gh);
   if (!pagesRepo) { console.error("publish: can't tell which Pages repo to use: set explain-diff.pages_repo in the config, or sign in with `gh auth login`."); return 1; }
   const target = parseTarget(flag(args, 'target') ?? pr);
+  const refuse = (reason) => { console.log(`local ${page}: ${reason}`); return 0; };
+  if (target.kind === 'pr' && pr !== undefined && String(target.number) !== pr) {
+    return refuse(`--pr ${pr} and the target's PR ${target.number} differ, so what was checked isn't what would be commented on.`);
+  }
   // A bare PR number would make gh look in the current directory's repo.
   if (target.kind === 'pr' && !target.repo) target.repo = `${owner}/${repo}`;
-  const decision = publishDecision({ ...(await gatherFacts(target, { gh, pagesRepo })), unattended });
+  const facts = await gatherFacts(target, { gh, pagesRepo });
+  const decision = publishDecision({ ...facts, unattended });
   // Attended, the overlay has already asked, so `ask` is a yes. Unattended has
   // no one to ask, so only `auto` goes through.
   if (decision.action === 'local' || (unattended && decision.action !== 'auto')) {
@@ -417,6 +436,12 @@ async function publish(args, gh = spawner('gh')) {
     return 0;
   }
 
+  // The gates vouch for the repos gh was asked about. The page goes to
+  // <owner>/<repo>, so that must be one of them, or a public target could stand in
+  // for a private repo's page.
+  if (!facts.checked.some((c) => c.toLowerCase() === `${owner}/${repo}`.toLowerCase())) {
+    return refuse(`the gates checked ${facts.checked.join(', ') || 'no repo'}, not ${owner}/${repo}, so the page stays local.`);
+  }
   const url = pagesUrl(pagesRepo, owner, repo, key);
   const clone = syncPagesClone(pagesRepo);
   const dest = join(clone.dir, owner, repo, `${key}.html`);
@@ -447,17 +472,34 @@ async function setupPages(args, gh = spawner('gh')) {
   if (args.includes('--unattended')) { console.error('setup-pages: never create the Pages repo unattended; run it from a session a person is in.'); return 1; }
   const pagesRepo = await resolvePagesRepo(gh);
   if (!pagesRepo) { console.error("setup-pages: can't tell which Pages repo to create: set explain-diff.pages_repo in the config, or sign in with `gh auth login`."); return 1; }
-  if ((await gh(['repo', 'view', pagesRepo])).code === 0) { console.log(`${pagesRepo} already exists; left as it is.`); return 0; }
-  const made = await gh(['repo', 'create', pagesRepo, '--public']);
-  if (made.code !== 0) { console.error(`setup-pages: gh repo create ${pagesRepo} failed.`); return 1; }
+  // Converges: each step runs only if it isn't already done, so a re-run after a
+  // partial failure finishes the job, and on a finished setup changes nothing.
+  const exists = (await gh(['repo', 'view', pagesRepo])).code === 0;
+  const done = [];
+  if (!exists) {
+    const made = await gh(['repo', 'create', pagesRepo, '--public']);
+    if (made.code !== 0) { console.error(`setup-pages: gh repo create ${pagesRepo} failed.`); return 1; }
+    done.push('created the repo');
+  }
   const clone = syncPagesClone(pagesRepo);
-  writeFileSync(join(clone.dir, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
-  writeFileSync(join(clone.dir, 'index.html'), '<!doctype html>\n<meta name="robots" content="noindex">\n<title>Explainers</title>\n');
+  const want = {
+    'robots.txt': 'User-agent: *\nDisallow: /\n',
+    'index.html': '<!doctype html>\n<meta name="robots" content="noindex">\n<title>Explainers</title>\n',
+  };
+  for (const [name, text] of Object.entries(want)) {
+    if (name === 'robots.txt' || !existsSync(join(clone.dir, name))) writeFileSync(join(clone.dir, name), text);
+  }
   clone.git(['add', 'robots.txt', 'index.html']);
-  commitAndPush(clone, 'explain: set up the Pages repo');
-  const pages = await gh(['api', '-X', 'POST', `repos/${pagesRepo}/pages`, '-f', 'source[branch]=main', '-f', 'source[path]=/']);
-  if (pages.code !== 0) { console.error(`setup-pages: created ${pagesRepo} and pushed, but enabling Pages failed; enable it from main in the repo's settings.`); return 1; }
-  console.log(`created ${pagesRepo} and enabled Pages from main`);
+  if (clone.git(['status', '--porcelain']).trim() !== '') {
+    commitAndPush(clone, 'explain: set up the Pages repo');
+    done.push('committed robots.txt and index.html');
+  }
+  if ((await gh(['api', `repos/${pagesRepo}/pages`])).code !== 0) {
+    const pages = await gh(['api', '-X', 'POST', `repos/${pagesRepo}/pages`, '-f', 'source[branch]=main', '-f', 'source[path]=/']);
+    if (pages.code !== 0) { console.error(`setup-pages: ${done.join(' and ') || 'nothing else'} done, but enabling Pages failed; run setup-pages again, or enable it from main in the repo's settings.`); return 1; }
+    done.push('enabled Pages from main');
+  }
+  console.log(done.length ? `${pagesRepo}: ${done.join(', ')}` : `${pagesRepo} is already set up; nothing to do.`);
   return 0;
 }
 

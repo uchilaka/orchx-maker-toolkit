@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline, publishDecision, gatherFacts, parseTarget, readConfig } from "../scripts/share.mjs";
+import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline, publishDecision, gatherFacts, parseTarget, readConfig, withNoindex } from "../scripts/share.mjs";
 import * as MERMAID from "../../../browse/mermaid-loader.mjs";
 import { build } from "./pages.mjs";
 
@@ -609,6 +609,7 @@ else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse
 else if (has("pr", "view")) out({ baseRepository: { owner: { login: "acme" }, name: "app" }, headRepository: { owner: { login: "acme" }, name: "app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "abc1234" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
+else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;
 else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0;
 `;
   const setup = () => {
@@ -655,16 +656,10 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     assert.ok(t.show("acme/app/pr-7-summary.html").startsWith('<meta name="robots" content="noindex">\n'));
     assert.equal(readFileSync(t.page, "utf8"), before);
   });
-  test("publish puts the noindex meta inside <head> when the page has one", () => {
-    const t = setup();
-    writeFileSync(t.page, `<head lang="en">${readFileSync(t.page, "utf8")}</head>`);
-    assert.equal(t.run(PUB(t)).status, 0);
-    assert.ok(t.show("acme/app/pr-7-summary.html").startsWith('<head lang="en">\n<meta name="robots" content="noindex">'));
-  });
   test("publish keeps <!DOCTYPE html> first and puts the meta after it, in each page shape", () => {
     const META = '<meta name="robots" content="noindex">';
     const shapes = [
-      ["doctype and <html>, no head", (b) => `<!DOCTYPE html>\n<html lang="en">${b}</html>`, '<!DOCTYPE html>\n<html lang="en">\n' + META],
+      ["doctype and <html>, no head", (b) => `<!DOCTYPE html>\n<html lang="en">${b}</html>`, '<!DOCTYPE html>\n' + META + '\n<html lang="en">'],
       ["doctype only", (b) => `<!DOCTYPE html>\n${b}`, "<!DOCTYPE html>\n" + META],
       ["neither", (b) => b, META + "\n"],
     ];
@@ -674,6 +669,71 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
       assert.equal(t.run(PUB(t)).status, 0, name);
       assert.ok(t.show("acme/app/pr-7-summary.html").startsWith(start), name);
     }
+  });
+  test("withNoindex never lands in an inline script, in any mode, and every script still parses", () => {
+    const scripts = (html) => [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+      .filter(([, attrs]) => !/\bsrc=/.test(attrs) && !/type=["'](?:application\/json|module)/i.test(attrs)).map((m) => m[2]);
+    for (const mode of ["summary", "teach-me", "expert"]) {
+      const html = build(mode);
+      const out = withNoindex(html);
+      assert.ok(out.startsWith('<meta name="robots" content="noindex">\n'), mode);
+      assert.equal(out.slice(out.indexOf("\n") + 1), html, `${mode}: only the tag was added`);
+      assert.ok(scripts(out).length > 0, mode);
+      for (const body of scripts(out)) assert.doesNotThrow(() => new vm.Script(body), mode);
+      // a doctype stays first, a BOM and leading whitespace are allowed before it
+      const withDoctype = withNoindex(`\uFEFF \n<!DOCTYPE html>${html}`);
+      assert.match(withDoctype, /^\uFEFF \n<!DOCTYPE html>\n<meta name="robots" content="noindex">/, mode);
+      for (const body of scripts(withDoctype)) assert.doesNotThrow(() => new vm.Script(body), mode);
+    }
+  });
+  test("a teach-me page publishes with the tag first and scripts intact", () => {
+    const t = setup();
+    writeFileSync(t.page, build("teach-me"));
+    assert.equal(t.run(PUB(t)).status, 0);
+    assert.ok(t.show("acme/app/pr-7-summary.html").startsWith('<meta name="robots" content="noindex">\n'));
+  });
+  test("changing the Pages remote publishes to the new remote, not the old", () => {
+    const t = setup();
+    assert.equal(t.run(PUB(t)).status, 0);
+    const remote2 = join(t.root, "pages2.git");
+    git(["init", "--bare", "-b", "main", remote2]);
+    const r = t.run(PUB(t), { EXPLAIN_DIFF_PAGES_REMOTE: remote2 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(git(["rev-list", "--count", "main"], remote2).stdout.trim(), "1");
+    assert.deepEqual(git(["ls-tree", "-r", "--name-only", "main"], remote2).stdout.trim().split("\n"), ["acme/app/pr-7-summary.html"]);
+    assert.equal(git(["rev-list", "--count", "main"], t.remote).stdout.trim(), "1");
+  });
+  test("an unpushed commit left in the clone is not pushed by the next publish", () => {
+    const t = setup();
+    assert.equal(t.run(PUB(t)).status, 0);
+    const clone = join(t.state, "pages-repo");
+    writeFileSync(join(clone, "stray.txt"), "x");
+    git(["add", "stray.txt"], clone);
+    git(["commit", "-m", "stray local commit"], clone);
+    writeFileSync(join(clone, "untracked.txt"), "y");
+    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-expert", "--pr", "7"]).status, 0);
+    assert.deepEqual(t.files().sort(), ["acme/app/pr-7-expert.html", "acme/app/pr-7-summary.html"].sort());
+    assert.ok(!git(["log", "--format=%s", "main"], t.remote).stdout.includes("stray"));
+    assert.ok(!existsSync(join(clone, "untracked.txt")));
+  });
+  test("publish refuses when the gated repo is not the owner/repo it publishes to", () => {
+    const t = setup();
+    const r = t.run(["publish", t.page, "--owner", "corp", "--repo", "secret", "--key", "k", "--target", "https://github.com/acme/app/pull/1"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*acme\/app, not corp\/secret/);
+    assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
+  });
+  test("the owner/repo comparison ignores case", () => {
+    const t = setup();
+    assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1"]).stdout, /^published /);
+  });
+  test("publish refuses when --pr and a PR --target name different PRs", () => {
+    const t = setup();
+    const r = t.run(PUB(t, ["--target", "9"]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*differ/);
+    assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
+    assert.equal(commentCalls(t).length, 0);
   });
   test("publish does not add a second robots meta", () => {
     const t = setup();
@@ -738,7 +798,7 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
   });
   test("--target overrides the PR the gates are checked against", () => {
     const t = setup();
-    const r = t.run(PUB(t, ["--target", "9"]));
+    const r = t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--target", "9"]);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(t.calls().some((c) => c[0] === "pr" && c[1] === "view" && c[2] === "9"));
   });
@@ -781,11 +841,31 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     assert.equal(t.show("robots.txt"), "User-agent: *\nDisallow: /\n");
     assert.ok(t.calls().some((c) => c[0] === "api" && c.includes("POST") && c.includes("repos/Octo/explainers/pages")));
   });
-  test("setup-pages is idempotent: an existing repo is left alone", () => {
+  const posts = (t) => t.calls().filter((c) => c[0] === "api" && c.includes("POST")).length;
+  test("setup-pages on an existing repo without Pages finishes the job (files and the POST)", () => {
     const t = setup();
     const r = t.run(["setup-pages"]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /already exists/);
-    assert.equal(t.calls().filter((c) => (c[0] === "repo" && c[1] === "create") || c[0] === "api" && c[1] === "-X").length, 0);
+    assert.equal(t.calls().filter((c) => c[0] === "repo" && c[1] === "create").length, 0);
+    assert.deepEqual(t.files().sort(), ["index.html", "robots.txt"]);
+    assert.equal(posts(t), 1);
+  });
+  test("setup-pages re-run after a failed Pages call converges, and a finished setup changes nothing", () => {
+    const t = setup();
+    // the Pages POST fails the first time: pushed, but not enabled
+    const spy = join(t.root, "bin", "gh");
+    writeFileSync(spy, readFileSync(spy, "utf8").replace('else if (has("pr", "comment"))', 'else if (has("api", "-X") && e.FAKE_GH_POST_FAIL) process.exitCode = 1;\nelse if (has("pr", "comment"))'));
+    const first = t.run(["setup-pages"], { FAKE_GH_NO_PAGES: "1", FAKE_GH_POST_FAIL: "1" });
+    assert.equal(first.status, 1);
+    const second = t.run(["setup-pages"]);
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(t.calls().filter((c) => c[0] === "repo" && c[1] === "create").length, 1);
+    assert.equal(posts(t), 2);
+    const commits = git(["rev-list", "--count", "main"], t.remote).stdout.trim();
+    const third = t.run(["setup-pages"], { FAKE_GH_PAGES_ENABLED: "1" });
+    assert.equal(third.status, 0, third.stderr);
+    assert.match(third.stdout, /already set up/);
+    assert.equal(posts(t), 2);
+    assert.equal(git(["rev-list", "--count", "main"], t.remote).stdout.trim(), commits);
   });
 });
