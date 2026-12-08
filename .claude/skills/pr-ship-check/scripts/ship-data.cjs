@@ -99,6 +99,8 @@ function prCommitMatcher(oids) {
   return (sha) => own.some((o) => o.startsWith(sha.toLowerCase()));
 }
 
+// TODO(LAR-720): a record with stoplight findings and no Triage lines yields no items,
+// so it passes; fail it, since /live-code-review saves the doc before triage runs.
 function gate({ records, items, onHead, threads, truncated = false }) {
   const reasons = [];
   if (!records.length) reasons.push('no review record in ~/pr-reviews for this PR: run a review first');
