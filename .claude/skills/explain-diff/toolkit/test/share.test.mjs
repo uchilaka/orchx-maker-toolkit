@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline } from "../scripts/share.mjs";
 import * as MERMAID from "../../../browse/mermaid-loader.mjs";
+import { build } from "./pages.mjs";
 
 const inlineMermaid = (html) => inline(html, MERMAID);
 
@@ -108,21 +109,45 @@ describe("CLI", () => {
     const r = run(["path", "--owner", "..", "--repo", "r", "--key", "k"], { EXPLAIN_DIFF_STATE_DIR: tmp() });
     assert.notEqual(r.status, 0);
   });
-  test("local hands the page to browse ensure --open", () => {
+  // `local` checks the page first: an agent that skips check-page, or gets a
+  // silent pass from it, still can't open a page that fails.
+  const pageFile = (html) => { const f = join(tmp(), "page.html"); writeFileSync(f, html); return f; };
+  const GOOD = build("expert");
+  const BAD = build("expert", { placeholders: true });
+  test("local hands a passing page to browse ensure --open", () => {
     const { dir, log } = fakeBrowse();
-    const r = run(["local", "/p/page.html"], { EXPLAIN_DIFF_BROWSE_DIR: dir });
+    const f = pageFile(GOOD);
+    const r = run(["local", f], { EXPLAIN_DIFF_BROWSE_DIR: dir });
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(JSON.parse(readFileSync(log, "utf8")), ["ensure", "/p/page.html", "--open"]);
+    assert.deepEqual(JSON.parse(readFileSync(log, "utf8")), ["ensure", f, "--open"]);
   });
   test("local --no-open leaves --open off", () => {
     const { dir, log } = fakeBrowse();
-    run(["local", "/p/page.html", "--no-open"], { EXPLAIN_DIFF_BROWSE_DIR: dir });
-    assert.deepEqual(JSON.parse(readFileSync(log, "utf8")), ["ensure", "/p/page.html"]);
+    const f = pageFile(GOOD);
+    run(["local", f, "--no-open"], { EXPLAIN_DIFF_BROWSE_DIR: dir });
+    assert.deepEqual(JSON.parse(readFileSync(log, "utf8")), ["ensure", f]);
   });
-  test("local without browse prints the path and exits 0", () => {
-    const r = run(["local", "/p/page.html"], { EXPLAIN_DIFF_BROWSE_DIR: join(tmp(), "nope") });
-    assert.equal(r.status, 0);
-    assert.equal(r.stdout.trim(), "page: /p/page.html");
+  test("local refuses a page that fails check-page, and opens nothing", () => {
+    const { dir, log } = fakeBrowse();
+    const r = run(["local", pageFile(BAD)], { EXPLAIN_DIFF_BROWSE_DIR: dir });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /data-placeholder/);
+    assert.match(r.stderr, /check-page/);
+    assert.ok(!existsSync(log), "browse was not called");
+  });
+  test("local refuses a page it can't read", () => {
+    const { dir, log } = fakeBrowse();
+    const r = run(["local", join(tmp(), "missing.html")], { EXPLAIN_DIFF_BROWSE_DIR: dir });
+    assert.equal(r.status, 2);
+    assert.ok(!existsSync(log));
+  });
+  test("local without browse still checks, then prints the path and exits 0", () => {
+    const nope = join(tmp(), "nope");
+    const f = pageFile(GOOD);
+    const r = run(["local", f], { EXPLAIN_DIFF_BROWSE_DIR: nope });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), `page: ${f}`);
+    assert.equal(run(["local", pageFile(BAD)], { EXPLAIN_DIFF_BROWSE_DIR: nope }).status, 1);
   });
 });
 

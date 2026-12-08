@@ -2,7 +2,7 @@
 //   node --test '.claude/skills/explain-diff/toolkit/test/*.test.mjs'
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,37 +10,10 @@ import { fileURLToPath } from 'node:url';
 import { check } from '../scripts/check-page.mjs';
 import { inlinedMermaid, inlineMermaid } from '../scripts/share.mjs';
 import * as MERMAID from '../../../browse/mermaid-loader.mjs';
+import { build, MODES, TEMPLATE } from './pages.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TEMPLATE = readFileSync(path.join(SKILL, 'assets', 'template.html'), 'utf8');
 
-// Remove every element whose data-mode-only list leaves out `mode`, the way
-// the filler does by hand: count same-name tags to find the matching close.
-function dropOtherModes(html, mode) {
-  const open = /<(\w+)\b[^>]*\sdata-mode-only="([^"]*)"[^>]*>/g;
-  let out = html;
-  for (let m, from = 0; (m = (open.lastIndex = from, open.exec(out)));) {
-    if (m[2].split(/\s+/).includes(mode)) { from = m.index + m[0].length; continue; }
-    const tag = new RegExp(`<(/?)${m[1]}\\b`, 'g');
-    tag.lastIndex = m.index + m[0].length;
-    let depth = 1, t, end = out.length;
-    while (depth && (t = tag.exec(out))) { depth += t[1] ? -1 : 1; end = out.indexOf('>', t.index) + 1; }
-    out = out.slice(0, m.index) + out.slice(end);
-    from = m.index;
-  }
-  return out;
-}
-const MODES = ['summary', 'teach-me', 'expert'];
-// The template for one mode. By default also with its example content
-// accepted as real: a finished page. `placeholders` keeps the markers;
-// `otherBlocks` keeps blocks that belong to other modes. The diagram runtime
-// is inlined the way `share.mjs mermaid` does it before the check.
-const build = (mode, { placeholders = false, otherBlocks = false } = {}) => {
-  let h = otherBlocks ? TEMPLATE : dropOtherModes(TEMPLATE, mode);
-  if (!placeholders) h = h.replace(/ data-placeholder/g, '');
-  h = inlineMermaid(h, MERMAID);
-  return h.replace(/(<body\b[^>]*\bdata-mode=")[^"]*"/, `$1${mode}"`);
-};
 const PAGE = build('teach-me');
 const EXPERT = build('expert');
 const inSection = (html, id, edit) => html.replace(
@@ -258,6 +231,22 @@ test('scripts: only allowlisted hosts', () => {
 test('secrets copied from a diff are caught', () => {
   for (const s of ['AKIA' + 'ABCDEFGHIJKLMNOP', 'ghp_' + 'a'.repeat(36), 'sk-ant-' + 'b'.repeat(30), '-----BEGIN RSA PRIVATE KEY-----', 'API_KEY="' + 'c1'.repeat(10) + '"']) {
     expectProblem(PAGE.replace('<p class="lede">', `<p class="lede">${s} `), /replace the value with <redacted>/);
+  }
+});
+
+// The global install reaches this script through a symlinked skill folder. A
+// main-module guard that compares argv[1] without resolving it never fires
+// there, so the checker printed nothing and exited 0 on a failing page.
+test('the CLI still checks when run through a symlinked skill folder', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'explain-diff-'));
+  try {
+    symlinkSync(SKILL, path.join(dir, 'linked'));
+    const bad = path.join(dir, 'bad.html'); writeFileSync(bad, build('teach-me', { placeholders: true }));
+    const r = spawnSync(process.execPath, [path.join(dir, 'linked', 'scripts', 'check-page.mjs'), bad], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /data-placeholder/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

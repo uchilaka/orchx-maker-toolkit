@@ -3,7 +3,8 @@
 // how it is opened.
 //
 //   share.mjs path --owner O --repo R --key K   print the page path, make its folder
-//   share.mjs local <page.html> [--no-open]     serve the page through /browse and open it
+//   share.mjs local <page.html> [--no-open]     check the page, then serve it through /browse
+//                                               and open it (exit 1 if it fails the check)
 //   share.mjs key --kind K --mode M [--number N | --branch B | --from F --to T | --sha S]
 //                                               print the page key for a target
 //   share.mjs mermaid <page.html>               inline the diagram runtime, in place
@@ -168,6 +169,16 @@ async function main(argv) {
   if (cmd === 'local') {
     const page = args.find((a) => !a.startsWith('--'));
     if (!page) { console.error('usage: share.mjs local <page.html> [--no-open]'); return 2; }
+    // Check before opening, so a page that fails check-page never reaches a
+    // reader even when the caller skipped the check. Run as its own process:
+    // check-page.mjs imports this file, so importing it back from here would
+    // wait on itself.
+    const c = spawnSync(process.execPath, [join(HERE, 'check-page.mjs'), page], { encoding: 'utf8' });
+    if (c.status !== 0) {
+      process.stderr.write(c.stdout + c.stderr);
+      if (c.status === 1) console.error(`not opened: ${page} fails check-page. Fix the problems above, then run share.mjs local again.`);
+      return c.status ?? 1;
+    }
     const ctl = join(browseDir(), 'browse-ctl.mjs');
     if (!existsSync(ctl)) { console.log(`page: ${page}`); return 0; }
     const r = spawnSync(process.execPath, [ctl, 'ensure', page, ...(args.includes('--no-open') ? [] : ['--open'])], { stdio: 'inherit' });

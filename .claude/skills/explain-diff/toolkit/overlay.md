@@ -133,7 +133,7 @@ Then open it:
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" local <page.html>
 ```
 
-That serves the page through the `browse` skill (sandboxed) and opens it. Pass `--no-open` to serve without opening. If `browse` isn't installed, the script prints `page: <path>` and exits 0, so tell the user where the file is.
+That runs `check-page.mjs` on the page first and refuses one that fails (exit 1, the problems on stderr): go back to Check, don't work around it. A passing page is served through the `browse` skill (sandboxed) and opened. Pass `--no-open` to serve without opening. If `browse` isn't installed, the script prints `page: <path>` and exits 0, so tell the user where the file is.
 
 ### Report
 

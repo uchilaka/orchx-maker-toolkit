@@ -27,7 +27,7 @@
 //     ship an older mermaid, or one loaded without its integrity hash
 //   - scripts load only from the artifact CDN allowlist
 //   - no secret-looking value copied from the diff
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { inlinedMermaid, inlineMermaid, loadMermaid, mermaidBlocks } from './share.mjs';
 
@@ -189,7 +189,9 @@ export function check(page, loader) {
   return { problems, counts: { questions: qs ? qs.length : 0, changes: cards.length, diagrams } };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// import.meta.url is realpathed by Node, argv[1] is not: through the symlink the
+// global install creates they differ, and the check would silently not run.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const file = process.argv[2];
   if (!file || process.argv.length > 3) { console.error('usage: check-page.mjs <page.html>'); process.exit(2); }
   let html;
