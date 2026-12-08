@@ -727,6 +727,39 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     const t = setup();
     assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1"]).stdout, /^published /);
   });
+  test("publish refuses --pr N with a non-PR target, and comments nothing", () => {
+    const t = setup();
+    const r = t.run(PUB(t, ["--target", "some-branch"]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*branch target/);
+    assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
+    assert.equal(commentCalls(t).length, 0);
+  });
+  for (const [name, make] of [["an empty .git dir", (c) => mkdirSync(join(c, ".git"), { recursive: true })],
+    ["a .git with only config and objects/", (c) => { mkdirSync(join(c, ".git", "objects"), { recursive: true }); writeFileSync(join(c, ".git", "config"), "[core]\n"); }]]) {
+    test(`a broken clone (${name}) inside a parent repo never touches the parent`, () => {
+      const t = setup();
+      // The state dir sits inside a checkout that has an origin and an untracked file.
+      const parent = join(t.root, "parent");
+      mkdirSync(parent);
+      git(["init", "-b", "main"], parent);
+      git(["remote", "add", "origin", "https://example.invalid/parent.git"], parent);
+      writeFileSync(join(parent, "tracked.txt"), "t");
+      git(["add", "."], parent);
+      git(["commit", "-m", "init"], parent);
+      writeFileSync(join(parent, "untracked.txt"), "keep me");
+      const head = git(["rev-parse", "HEAD"], parent).stdout;
+      const state = join(parent, "state");
+      make(join(state, "pages-repo"));
+      const r = t.run(PUB(t), { EXPLAIN_DIFF_STATE_DIR: state });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^published /);
+      assert.equal(git(["remote", "get-url", "origin"], parent).stdout.trim(), "https://example.invalid/parent.git");
+      assert.equal(readFileSync(join(parent, "untracked.txt"), "utf8"), "keep me");
+      assert.equal(git(["rev-parse", "HEAD"], parent).stdout, head);
+      assert.deepEqual(t.files(), ["acme/app/pr-7-summary.html"]);
+    });
+  }
   test("publish refuses when --pr and a PR --target name different PRs", () => {
     const t = setup();
     const r = t.run(PUB(t, ["--target", "9"]));

@@ -352,9 +352,17 @@ export function withNoindex(html) {
   return `${html.slice(0, at)}\n${tag}${html.slice(at)}`;
 }
 
-// Runs git in the Pages clone; throws with git's own message on failure.
+// Runs git in the Pages clone. GIT_CEILING_DIRECTORIES keeps git's repo discovery
+// from walking up out of a broken clone into whatever checkout holds the state
+// dir: the sync below resets and cleans, and must never reach a parent repo.
+const cloneEnv = (dir) => {
+  const parent = dirname(dir);
+  return { ...process.env, GIT_CEILING_DIRECTORIES: existsSync(parent) ? realpathSync(parent) : parent };
+};
+const rawGit = (dir, args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: cloneEnv(dir) });
+// Throws with git's own message on failure.
 const gitIn = (dir) => (args) => {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  const r = rawGit(dir, args);
   if (r.status !== 0) throw new Error(`git ${args[0]} failed in the Pages clone: ${(r.stderr || r.stdout).trim()}`);
   return r.stdout;
 };
@@ -363,6 +371,9 @@ const gitIn = (dir) => (args) => {
 // main exactly. It is a cache, so nothing local is trusted: a changed remote URL
 // is re-pointed, unpushed commits and stray files are discarded, and a remote
 // with no main yet (a brand-new repo) gets a fresh clone.
+//
+// `main` is the Pages contract: setup-pages enables Pages from main, so main is
+// the only branch read and pushed.
 function syncPagesClone(pagesRepo) {
   const dir = join(stateDir(), 'pages-repo');
   const remote = process.env.EXPLAIN_DIFF_PAGES_REMOTE || `https://github.com/${pagesRepo}.git`;
@@ -372,20 +383,28 @@ function syncPagesClone(pagesRepo) {
     const r = spawnSync('git', ['clone', remote, dir], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. If the Pages repo doesn't exist yet, run share.mjs setup-pages.`);
   };
-  if (!existsSync(join(dir, '.git'))) fresh();
+  // Only a directory that is itself the root of its own repo is trusted. A bare
+  // `.git` check passes for an empty or half-written one (a killed clone), and
+  // git would then act on the repo above it.
+  const isOwnRepo = () => {
+    if (!existsSync(join(dir, '.git'))) return false;
+    const top = rawGit(dir, ['rev-parse', '--show-toplevel']);
+    return top.status === 0 && realpathSync(top.stdout.trim()) === realpathSync(dir);
+  };
+  if (!isOwnRepo()) { fresh(); if (!isOwnRepo()) throw new Error(`${dir} isn't a git repo of its own after cloning; remove it and try again.`); }
   const git = gitIn(dir);
   if (git(['remote', 'get-url', 'origin']).trim() !== remote) git(['remote', 'set-url', 'origin', remote]);
-  const hasMain = spawnSync('git', ['-C', dir, 'ls-remote', '--exit-code', '--heads', 'origin', 'main'], { encoding: 'utf8' }).status === 0;
+  const hasMain = rawGit(dir, ['ls-remote', '--exit-code', '--heads', 'origin', 'main']).status === 0;
   if (hasMain) {
     git(['fetch', 'origin']);
     git(['checkout', '-f', '-B', 'main', 'origin/main']);
     git(['reset', '--hard', 'origin/main']);
   } else {
     fresh();
-    gitIn(dir)(['checkout', '-B', 'main']);
+    git(['checkout', '-B', 'main']);
   }
-  gitIn(dir)(['clean', '-fdx']);
-  return { dir, git: gitIn(dir) };
+  git(['clean', '-fdx']);
+  return { dir, git };
 }
 
 // Commit what's staged in the clone, if anything, then push main.
@@ -424,6 +443,11 @@ async function publish(args, gh = spawner('gh')) {
   const refuse = (reason) => { console.log(`local ${page}: ${reason}`); return 0; };
   if (target.kind === 'pr' && pr !== undefined && String(target.number) !== pr) {
     return refuse(`--pr ${pr} and the target's PR ${target.number} differ, so what was checked isn't what would be commented on.`);
+  }
+  // The gates are read from the target; a comment on PR N needs PR N's own gates
+  // (draft, security label) consulted, which only a PR target does.
+  if (pr !== undefined && target.kind !== 'pr') {
+    return refuse(`--pr ${pr} was given with a ${target.kind} target, so PR ${pr}'s own gates were never checked; target the PR itself.`);
   }
   // A bare PR number would make gh look in the current directory's repo.
   if (target.kind === 'pr' && !target.repo) target.repo = `${owner}/${repo}`;
