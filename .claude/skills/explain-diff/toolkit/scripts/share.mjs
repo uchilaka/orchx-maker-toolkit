@@ -8,6 +8,11 @@
 //   share.mjs key --kind K --mode M [--number N | --branch B | --from F --to T | --sha S]
 //                                               print the page key for a target
 //   share.mjs mermaid <page.html>               inline the diagram runtime, in place
+//   share.mjs decide [<target>] [--unattended]  print, as one JSON line, whether the page may be
+//                                               published: {action: ask|auto|local, reason?, warning?}.
+//                                               <target> is a PR number or URL, a branch, A..B, a
+//                                               sha, or absent for the working tree. Exits 0
+//                                               whatever the decision.
 //
 // EXPLAIN_DIFF_STATE_DIR overrides the state root (default
 // ~/.claude/state/explain-diff); EXPLAIN_DIFF_BROWSE_DIR overrides where the
@@ -128,6 +133,140 @@ export async function loadMermaid() {
   return existsSync(file) ? import(pathToFileURL(file).href) : null;
 }
 
+// ---- Publish gates --------------------------------------------------------
+// Whether a page may leave this machine. Pure decision first, fact-gathering
+// second, so the table of gates is testable without a repo or a network.
+
+const isPublic = (r) => String(r.visibility).toLowerCase() === 'public';
+const isSecurity = (label) => /security/i.test(label);
+
+// facts: {repos: [{visibility}], uncommitted, unpushed, isDraft, labels, unattended,
+// pagesRepoExists}. `repos` is the base repo, plus the head repo for a fork PR.
+// `labels` null/undefined means the lookup failed (a non-PR target has none, and
+// gatherFacts gives it []).
+//
+// The never-publish gates come first, in a fixed order, and the first to fail
+// wins, so the reason is always the most fundamental one. They apply attended
+// and unattended alike: a person's "yes" doesn't make a private repo's page safe.
+export function publishDecision(facts) {
+  const local = (reason) => ({ action: 'local', reason });
+  if (facts.repos.some((r) => r.visibility == null)) {
+    return local("gh couldn't confirm the repo's visibility, so the page stays local. Check `gh auth status`, then try again.");
+  }
+  if (!facts.repos.every(isPublic)) {
+    return local('The repo (or, for a fork PR, one side of it) is private or internal, so the page stays local.');
+  }
+  if (facts.uncommitted) return local('The working tree has uncommitted changes the page would describe; commit them first.');
+  if (facts.unpushed) return local("The commits aren't on a remote yet; push them first.");
+
+  const labelsKnown = Array.isArray(facts.labels);
+  const security = labelsKnown && facts.labels.some(isSecurity);
+  if (facts.unattended) {
+    // Unattended has no one to catch a surprise, so anything doubtful keeps the
+    // page local, and the Pages repo is never created behind anyone's back.
+    if (!labelsKnown) return local("The PR's labels couldn't be checked, so it can't be ruled out as a security fix; the page stays local.");
+    if (security) return local('The PR has a security label, so the page stays local.');
+    if (!facts.pagesRepoExists) return local("The Pages repo doesn't exist, and an unattended run never creates it.");
+    return { action: 'auto' };
+  }
+  // A draft alone doesn't block even unattended; attended, it only earns a warning.
+  const warn = [];
+  if (!labelsKnown) warn.push("the PR's labels couldn't be checked, so it may be a draft or carry a security label");
+  else {
+    if (facts.isDraft) warn.push('the PR is a draft');
+    if (security) warn.push('the PR has a security label');
+  }
+  return warn.length ? { action: 'ask', warning: `Publishing makes the page public: ${warn.join(' and ')}.` } : { action: 'ask' };
+}
+
+// Spawns a real binary. `gh` and `git` share this shape so tests inject stubs for both.
+const spawner = (bin) => async (args) => {
+  const r = spawnSync(bin, args, { encoding: 'utf8' });
+  return { code: r.status ?? 1, stdout: r.stdout ?? '' };
+};
+
+const parseJson = (res) => {
+  if (res.code !== 0) return null;
+  try { return JSON.parse(res.stdout); } catch { return null; }
+};
+
+// gh prints owner and name separately; a repo it can't name has no slug to look up.
+const slugOf = (repo) => (repo?.nameWithOwner) || (repo?.owner?.login && repo?.name ? `${repo.owner.login}/${repo.name}` : null);
+
+// The ref whose commit the page describes: a range by its tip, a branch by its own
+// name, anything else (a commit, the working tree) at HEAD or the given sha.
+const headRef = (t) => (t.kind === 'range' ? t.to : t.kind === 'commit' ? t.sha : t.kind === 'branch' ? t.branch : 'HEAD');
+
+export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('git'), pagesRepo } = {}) {
+  const visibilityOf = async (slug) => {
+    const v = parseJson(await gh(['repo', 'view', ...(slug ? [slug] : []), '--json', 'visibility']));
+    return typeof v?.visibility === 'string' ? v.visibility : null;
+  };
+
+  let repos, isDraft = false, labels = [], sha = null;
+  if (target.kind === 'pr') {
+    const pr = parseJson(await gh(['pr', 'view', String(target.number), '--json', 'baseRepository,headRepository,isCrossRepository,isDraft,labels,headRefOid']));
+    if (!pr) {
+      // Without the PR we know nothing: unknown visibility and labels both fail closed.
+      repos = [{ visibility: null }];
+      labels = null;
+    } else {
+      isDraft = Boolean(pr.isDraft);
+      labels = Array.isArray(pr.labels) ? pr.labels.map((l) => l.name) : null;
+      sha = pr.headRefOid || null;
+      // A fork PR publishes the contents of both repos, so both must be public.
+      const slugs = [slugOf(pr.baseRepository), ...(pr.isCrossRepository ? [slugOf(pr.headRepository)] : [])];
+      repos = [];
+      for (const slug of slugs) repos.push({ visibility: slug ? await visibilityOf(slug) : null });
+    }
+  } else {
+    repos = [{ visibility: await visibilityOf(null) }];
+    const ref = headRef(target);
+    const r = await git(['rev-parse', ref]);
+    sha = r.code === 0 ? r.stdout.trim() || null : null;
+  }
+
+  // "Not on a remote" means no remote-tracking ref contains the commit. An unknown
+  // commit can't be shown to be pushed, so it counts as unpushed.
+  let unpushed = true;
+  if (sha) {
+    const r = await git(['branch', '-r', '--contains', sha]);
+    unpushed = r.code !== 0 || r.stdout.trim() === '';
+  }
+
+  // Only the working-tree target describes uncommitted work; a dirty tree is
+  // irrelevant to a PR, branch, range or commit, which are all committed.
+  const uncommitted = target.kind === 'worktree' && (await git(['status', '--porcelain'])).stdout.trim() !== '';
+
+  let pagesRepoExists = false;
+  if (!pagesRepo) {
+    const login = (await gh(['api', 'user', '--jq', '.login'])).stdout.trim();
+    if (login) pagesRepo = `${login}/explainers`;
+  }
+  if (pagesRepo) pagesRepoExists = (await gh(['repo', 'view', pagesRepo])).code === 0;
+
+  return { target, repos, uncommitted, unpushed, isDraft, labels, pagesRepoExists };
+}
+
+// A `decide` argument as the {kind, ...} shape pageKey takes. A bare 7-40 hex
+// string is a sha, so a branch named like one needs `A..B` or a longer name.
+export function parseTarget(arg) {
+  if (arg === undefined) return { kind: 'worktree' };
+  if (/^\d+$/.test(arg)) return { kind: 'pr', number: arg };
+  if (/^https?:\/\//.test(arg)) {
+    const m = /\/pull\/(\d+)(?:[/?#]|$)/.exec(arg);
+    if (!m) throw new Error(`not a PR URL: ${arg}`);
+    return { kind: 'pr', number: m[1] };
+  }
+  if (arg.includes('..')) {
+    const [from, to, ...rest] = arg.split('..');
+    if (!from || !to || rest.length) throw new Error(`a range is A..B: ${arg}`);
+    return { kind: 'range', from, to };
+  }
+  if (/^[0-9a-f]{7,40}$/i.test(arg)) return { kind: 'commit', sha: arg };
+  return { kind: 'branch', branch: arg };
+}
+
 const MODES = ['summary', 'teach-me', 'expert'];
 // The flags each target kind needs for `key`, as [pageKey property, flag name].
 const KEY_FIELDS = {
@@ -193,7 +332,17 @@ async function main(argv) {
     if (out !== html) writeFileSync(page, out);
     return 0;
   }
-  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html>)');
+  if (cmd === 'decide') {
+    const unattended = args.includes('--unattended');
+    const rest = args.filter((a) => a !== '--unattended');
+    if (rest.length > 1 || rest.some((a) => a.startsWith('--'))) { console.error('usage: share.mjs decide [<target>] [--unattended]'); return 2; }
+    let target;
+    try { target = parseTarget(rest[0]); } catch (e) { console.error(`decide: ${e.message}`); return 2; }
+    const facts = await gatherFacts(target);
+    console.log(JSON.stringify(publishDecision({ ...facts, unattended })));
+    return 0;
+  }
+  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html> | decide [<target>] [--unattended])');
   return 2;
 }
 

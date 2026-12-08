@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline } from "../scripts/share.mjs";
+import { pageKey, pagePath, inlinedMermaid, inlineMermaid as inline, publishDecision, gatherFacts, parseTarget } from "../scripts/share.mjs";
 import * as MERMAID from "../../../browse/mermaid-loader.mjs";
 import { build } from "./pages.mjs";
 
@@ -300,5 +300,222 @@ describe("share.mjs mermaid", () => {
   test("usage and unreadable files exit 2", () => {
     assert.equal(run(["mermaid"]).status, 2);
     assert.equal(run(["mermaid", join(tmp(), "missing.html")]).status, 2);
+  });
+});
+
+describe("publishDecision", () => {
+  const PUBLIC = [{ visibility: "public" }];
+  const facts = (over = {}) => ({
+    target: { kind: "pr", number: 5 }, repos: PUBLIC, uncommitted: false, unpushed: false,
+    isDraft: false, labels: [], unattended: false, pagesRepoExists: true, ...over,
+  });
+  const decide = (over) => publishDecision(facts(over));
+
+  test("never-publish gates, attended and unattended", () => {
+    const cases = [
+      ["private repo", { repos: [{ visibility: "private" }] }, /private|internal/i],
+      ["internal repo", { repos: [{ visibility: "internal" }] }, /private|internal/i],
+      ["failed visibility call", { repos: [{ visibility: null }] }, /gh/],
+      ["fork PR, head side private", { repos: [{ visibility: "public" }, { visibility: "private" }] }, /private|internal/i],
+      ["fork PR, base side failed", { repos: [{ visibility: null }, { visibility: "public" }] }, /gh/],
+      ["uncommitted work", { uncommitted: true }, /commit/i],
+      ["commits not on a remote", { unpushed: true }, /push/i],
+    ];
+    for (const [name, over, reason] of cases) {
+      for (const unattended of [false, true]) {
+        const d = decide({ ...over, unattended });
+        assert.equal(d.action, "local", `${name} (unattended=${unattended})`);
+        assert.match(d.reason, reason, name);
+      }
+    }
+  });
+  test("a private repo wins over uncommitted work (fixed gate order)", () => {
+    assert.match(decide({ repos: [{ visibility: "private" }], uncommitted: true }).reason, /private|internal/i);
+  });
+  test("visibility is matched case-insensitively (gh prints PUBLIC)", () => {
+    assert.equal(decide({ repos: [{ visibility: "PUBLIC" }] }).action, "ask");
+  });
+  test("attended public PR asks, with no warning", () => {
+    const d = decide({});
+    assert.equal(d.action, "ask");
+    assert.equal(d.warning, undefined);
+  });
+  test("attended draft + security label asks and warns about both", () => {
+    const d = decide({ isDraft: true, labels: ["Security-Fix"] });
+    assert.equal(d.action, "ask");
+    assert.match(d.warning, /draft/i);
+    assert.match(d.warning, /security/i);
+  });
+  test("attended draft alone warns about draft only", () => {
+    const d = decide({ isDraft: true });
+    assert.match(d.warning, /draft/i);
+    assert.doesNotMatch(d.warning, /security/i);
+  });
+  test("attended security label alone warns about security only", () => {
+    const d = decide({ labels: ["security"] });
+    assert.match(d.warning, /security/i);
+    assert.doesNotMatch(d.warning, /draft/i);
+  });
+  test("attended failed label lookup warns as if both apply", () => {
+    for (const labels of [null, undefined]) {
+      const d = decide({ labels });
+      assert.equal(d.action, "ask");
+      assert.match(d.warning, /draft/i);
+      assert.match(d.warning, /security/i);
+    }
+  });
+  test("unattended public publishes", () => {
+    assert.deepEqual(decide({ unattended: true }), { action: "auto" });
+  });
+  test("unattended with a security label stays local", () => {
+    const d = decide({ unattended: true, labels: ["Security-Fix"] });
+    assert.equal(d.action, "local");
+    assert.match(d.reason, /security/i);
+  });
+  test("unattended draft alone still publishes", () => {
+    assert.equal(decide({ unattended: true, isDraft: true }).action, "auto");
+  });
+  test("unattended with a failed label lookup stays local", () => {
+    const d = decide({ unattended: true, labels: null });
+    assert.equal(d.action, "local");
+    assert.match(d.reason, /label/i);
+  });
+  test("unattended without a pages repo stays local, never creating it", () => {
+    const d = decide({ unattended: true, pagesRepoExists: false });
+    assert.equal(d.action, "local");
+    assert.match(d.reason, /explainers|pages repo/i);
+  });
+  test("attended without a pages repo still asks (the publish step offers to create it)", () => {
+    assert.equal(decide({ pagesRepoExists: false }).action, "ask");
+  });
+});
+
+describe("gatherFacts", () => {
+  // A stub gh/git: the first entry whose key is a prefix of the joined args answers.
+  const stub = (table) => {
+    const calls = [];
+    const fn = async (args) => {
+      const line = args.join(" ");
+      calls.push(line);
+      for (const [prefix, res] of table) if (line.startsWith(prefix)) return { code: 0, stdout: "", ...res };
+      return { code: 1, stdout: "" };
+    };
+    fn.calls = calls;
+    return fn;
+  };
+  const repo = (owner, name) => ({ name, owner: { login: owner } });
+  const pr = (over = {}) => JSON.stringify({
+    baseRepository: repo("acme", "app"), headRepository: repo("acme", "app"),
+    isCrossRepository: false, isDraft: true, labels: [{ name: "Security-Fix" }], headRefOid: "abc123", ...over,
+  });
+  const vis = (v) => ({ stdout: JSON.stringify({ visibility: v }) });
+  const base = (extra = []) => [
+    ["api user", { stdout: "me\n" }],
+    ["repo view me/explainers", {}],
+    ["repo view acme/app --json visibility", vis("PUBLIC")],
+    ...extra,
+  ];
+
+  test("reads a same-repo PR: base visibility only, draft, label names, head pushed", async () => {
+    const gh = stub([["pr view 5", { stdout: pr() }], ...base()]);
+    const git = stub([["branch -r --contains abc123", { stdout: "  origin/feat\n" }]]);
+    const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git });
+    assert.deepEqual(f.repos.map((r) => r.visibility), ["PUBLIC"]);
+    assert.equal(f.isDraft, true);
+    assert.deepEqual(f.labels, ["Security-Fix"]);
+    assert.equal(f.unpushed, false);
+    assert.equal(f.uncommitted, false);
+    assert.equal(f.pagesRepoExists, true);
+  });
+  test("a dirty tree is ignored for a PR target", async () => {
+    const gh = stub([["pr view 5", { stdout: pr() }], ...base()]);
+    const git = stub([["status", { stdout: " M x\n" }], ["branch -r --contains", { stdout: "origin/x" }]]);
+    assert.equal((await gatherFacts({ kind: "pr", number: 5 }, { gh, git })).uncommitted, false);
+    assert.ok(!git.calls.some((c) => c.startsWith("status")));
+  });
+  test("a fork PR checks both sides", async () => {
+    const gh = stub([
+      ["pr view 5", { stdout: pr({ isCrossRepository: true, headRepository: repo("fork", "app") }) }],
+      ["repo view fork/app --json visibility", vis("PRIVATE")],
+      ...base(),
+    ]);
+    const git = stub([["branch -r --contains", { stdout: "origin/x" }]]);
+    const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git });
+    assert.deepEqual(f.repos.map((r) => r.visibility), ["PUBLIC", "PRIVATE"]);
+  });
+  test("a failed visibility call gives null for that repo", async () => {
+    const gh = stub([["pr view 5", { stdout: pr() }], ["api user", { stdout: "me" }]]);
+    const git = stub([["branch -r --contains", { stdout: "origin/x" }]]);
+    const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git });
+    assert.deepEqual(f.repos.map((r) => r.visibility), [null]);
+  });
+  test("a failed PR lookup gives unknown labels and an unknown repo", async () => {
+    const gh = stub([["api user", { stdout: "me" }]]);
+    const git = stub([]);
+    const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git });
+    assert.equal(f.labels, null);
+    assert.deepEqual(f.repos.map((r) => r.visibility), [null]);
+    assert.equal(f.unpushed, true);
+  });
+  test("a commit on no remote-tracking ref is unpushed", async () => {
+    const gh = stub(base([["repo view --json visibility", vis("PUBLIC")]]));
+    const git = stub([["branch -r --contains abcdef1", { stdout: "\n" }]]);
+    const f = await gatherFacts({ kind: "commit", sha: "abcdef1" }, { gh, git });
+    assert.equal(f.unpushed, true);
+    assert.deepEqual(f.labels, []);
+    assert.equal(f.isDraft, false);
+    assert.deepEqual(f.repos.map((r) => r.visibility), ["PUBLIC"]);
+  });
+  test("a range is judged by its tip; a branch by its own ref", async () => {
+    const gh = stub(base([["repo view --json visibility", vis("PUBLIC")]]));
+    const git = stub([["rev-parse feat/x", { stdout: "f00dfeed\n" }], ["rev-parse b2", { stdout: "b2b2b2b\n" }], ["branch -r --contains", { stdout: "origin/x" }]]);
+    await gatherFacts({ kind: "range", from: "a1", to: "b2" }, { gh, git });
+    await gatherFacts({ kind: "branch", branch: "feat/x" }, { gh, git });
+    assert.ok(git.calls.includes("branch -r --contains b2b2b2b"));
+    assert.ok(git.calls.includes("branch -r --contains f00dfeed"));
+  });
+  test("the working tree is uncommitted when status is non-empty, and judged at HEAD", async () => {
+    const gh = stub(base([["repo view --json visibility", vis("PUBLIC")]]));
+    const git = stub([["status --porcelain", { stdout: " M x\n" }], ["rev-parse HEAD", { stdout: "cafe\n" }], ["branch -r --contains cafe", { stdout: "origin/m" }]]);
+    const f = await gatherFacts({ kind: "worktree" }, { gh, git });
+    assert.equal(f.uncommitted, true);
+    assert.equal(f.unpushed, false);
+  });
+  test("pagesRepo override and a missing pages repo", async () => {
+    const gh = stub([["repo view --json visibility", vis("PUBLIC")]]);
+    const git = stub([["branch -r --contains", { stdout: "o/x" }]]);
+    const f = await gatherFacts({ kind: "commit", sha: "abc1234" }, { gh, git, pagesRepo: "o/pages" });
+    assert.equal(f.pagesRepoExists, false);
+    assert.ok(gh.calls.includes("repo view o/pages"));
+    assert.ok(!gh.calls.some((c) => c.startsWith("api user")));
+  });
+});
+
+describe("parseTarget", () => {
+  test("maps each argument shape to a pageKey target", () => {
+    const cases = [
+      [undefined, { kind: "worktree" }],
+      ["52", { kind: "pr", number: "52" }],
+      ["https://github.com/acme/app/pull/52", { kind: "pr", number: "52" }],
+      ["https://github.com/acme/app/pull/52/files", { kind: "pr", number: "52" }],
+      ["main..feat/x", { kind: "range", from: "main", to: "feat/x" }],
+      ["abcdef1", { kind: "commit", sha: "abcdef1" }],
+      ["0123456789abcdef0123456789abcdef01234567", { kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567" }],
+      ["feat/x", { kind: "branch", branch: "feat/x" }],
+      ["release-2026", { kind: "branch", branch: "release-2026" }],
+    ];
+    for (const [arg, want] of cases) assert.deepEqual(parseTarget(arg), want, String(arg));
+  });
+  test("rejects a URL that is not a PR, and a half-open range", () => {
+    for (const bad of ["https://github.com/acme/app", "a..", "..b"]) assert.throws(() => parseTarget(bad), undefined, bad);
+  });
+});
+
+describe("CLI decide", () => {
+  const run = (args) => spawnSync(process.execPath, [SHARE, ...args], { encoding: "utf8" });
+  test("bad usage exits 2", () => {
+    assert.equal(run(["decide", "https://github.com/acme/app"]).status, 2);
+    assert.equal(run(["decide", "a..", "--unattended"]).status, 2);
+    assert.equal(run(["decide", "one", "two"]).status, 2);
   });
 });
