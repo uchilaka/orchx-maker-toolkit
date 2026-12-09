@@ -259,10 +259,19 @@ test('remote control: no segment when the state is unknown, and the bar still pr
   assert.strictEqual(runRc('null'), bare, 'null');
 });
 
-test('remote control: a session_id with shell or glob characters is ignored, not run', () => {
+// These pin the outcome: nothing runs and no other session's state shows. They can't
+// prove the id pattern or grep's -F -- by themselves, since jq's equality check would
+// reject a wrong file anyway.
+test('remote control: a session_id with shell or glob characters shows no segment and runs nothing', () => {
   const home = tmpHome();
   const pwned = path.join(home, 'pwned');
   const out = runRc(JSON.stringify({ sessionId: SID, bridgeSessionId: 'session_abc' }), `$(touch ${pwned})*`);
   assert.strictEqual(out, 'O · 5h – · 7d –');
   assert.ok(!existsSync(pwned));
+});
+
+test('remote control: a session_id starting with "-" is matched as data, not read as a grep option', () => {
+  const id = '-r-e-x';
+  const out = runRc(JSON.stringify({ pid: 2, sessionId: id, bridgeSessionId: 'session_abc' }), id);
+  assert.strictEqual(out, 'O · 5h – · 7d – · \x1b[32mRC on\x1b[0m');
 });
