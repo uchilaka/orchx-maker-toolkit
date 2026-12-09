@@ -43,9 +43,11 @@ Run on first use, or whenever a tool call fails to launch the browser.
    Any FAIL → show the output and the fix. The expected registration is:
 
    ```bash
-   # Chrome for Testing, not your everyday Chrome: see the note below
-   CFT_BIN="$(npx -y @puppeteer/browsers install chrome@<pinned-cft> --path "$HOME/.cache/chrome-devtools-mcp/browsers" --format '{{path}}')"
-   claude mcp add-json -s user chrome-devtools '{"type":"stdio","command":"npx","args":["-y","chrome-devtools-mcp@<pinned>","--executablePath='"$CFT_BIN"'","--userDataDir='"$HOME"'/.cache/chrome-devtools-mcp/test-profile","--workspace='"$HOME"'/browser-tests","--redactNetworkHeaders","--no-usage-statistics","--no-performance-crux","--viewport=1440x900","--screenshotFormat=webp","--screenshotMaxWidth=1400"],"env":{}}'
+   # Chrome for Testing, not your everyday Chrome: see the note below. A failed
+   # install stops the chain, so it never replaces a working registration.
+   CFT_BIN="$(npx -y @puppeteer/browsers@3.3.1 install 'chrome@159.0.8154.59' --path "$HOME/.cache/chrome-devtools-mcp/browsers" --format '{{path}}')" \
+     && [ -x "$CFT_BIN" ] \
+     && claude mcp add-json -s user chrome-devtools '{"type":"stdio","command":"npx","args":["-y","chrome-devtools-mcp@<pinned>","--executablePath='"$CFT_BIN"'","--userDataDir='"$HOME"'/.cache/chrome-devtools-mcp/test-profile","--workspace='"$HOME"'/browser-tests","--redactNetworkHeaders","--no-usage-statistics","--no-performance-crux","--viewport=1440x900","--screenshotFormat=webp","--screenshotMaxWidth=1400"],"env":{}}'
    ```
 
    **Why Chrome for Testing:** macOS sends a link opened from the terminal to the default
@@ -166,6 +168,11 @@ scenario. Evidence is quoted, not paraphrased.
   flags, then re-register with the new pinned version and re-run
   `${CLAUDE_SKILL_DIR}/scripts/check-setup.sh`. The pin is deliberate: `@latest` pulls
   unreviewed code into a process that drives a browser.
+- **Bumping Chrome for Testing:** it doesn't update itself the way everyday Chrome does,
+  so it falls behind on security fixes until bumped. Re-run the Setup registration with
+  the new `chrome@<version>` (from `npx -y @puppeteer/browsers@<pinned> list` or the
+  Chrome for Testing dashboard), and bump the `@puppeteer/browsers` pin with the same
+  review as the MCP's: it chooses the binary every later session launches.
 - **Worth adopting when stable:** `--allowedUrlPattern` (Chrome 149+) to restrict the
   test browser to dev/staging origins. Left off for now because SSO redirects would need
   listing per project.
