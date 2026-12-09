@@ -11,21 +11,29 @@ state="$HOME/.claude/state/statusline/rate-limits.json"
 # ~/.claude/sessions/<pid>.json and adds bridgeSessionId once the session has
 # registered with Remote Control. That file is not a documented interface (seen
 # on 2.1.337), so everything here fails to "no segment": no session id, no file,
-# an unreadable file, or a file that turns out to be another session's. The id
-# is matched against a strict pattern first because it goes into grep's
-# arguments. A manual disconnect clears the field within 2s (checked 2026-12-07).
+# an unreadable file, a file that vanishes mid-read, or a file that turns out to
+# be another session's. The id is matched against a strict pattern first because
+# it goes into grep's arguments. A manual disconnect clears the field within 2s
+# (checked 2026-12-07).
 # TODO(LAR-727): check a connection that drops on its own (network loss, heartbeat
 # timeout). If Claude Code leaves the field in place, this still reads "on".
-rc_file=/dev/null
+#
+# One grep over every file (not one per file: this runs on every render), for the
+# "sessionId":"<id>" pair, so a file that only mentions the id elsewhere is
+# skipped. The pair assumes the compact JSON Claude Code writes today; if it
+# starts pretty-printing, nothing matches and the segment disappears rather than
+# lies. jq's equality check below stays the authority. -D skip keeps a FIFO from
+# blocking the render. The file is read here, with errors suppressed, because
+# jq --rawfile fails the whole bar when a file vanishes between the two calls.
+rc_json=
 if [[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9-]+)\" ]]; then
-  for f in "$HOME"/.claude/sessions/*.json; do
-    [ -f "$f" ] && grep -q -F -- "${BASH_REMATCH[1]}" "$f" 2>/dev/null && { rc_file=$f; break; }
-  done
+  rc_match=$(grep -l -D skip -F -- "\"sessionId\":\"${BASH_REMATCH[1]}\"" "$HOME"/.claude/sessions/*.json 2>/dev/null)
+  [ -n "$rc_match" ] && { rc_json=$(<"${rc_match%%$'\n'*}"); } 2>/dev/null
 fi
 
 # Bars turn yellow at 50% and red at 75% (the worker's default stop line).
 # Rendered and printed first: the visible bar must never wait on the snapshot.
-jq -r --rawfile rc "$rc_file" '
+jq -r --arg rc "$rc_json" '
   def color(p): if p >= 75 then "\u001b[31m" elif p >= 50 then "\u001b[33m" else "\u001b[32m" end;
   def bar(p): (p/10|floor) as $n | ("█" * $n) + ("░" * (10-$n));
   def win($name; w):
