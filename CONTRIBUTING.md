@@ -67,6 +67,64 @@ maintainer, not assume.
 Record the answers to questions 1 and 3 in the skill's `docs/<name>.md` under an
 `## Installation` heading, including the symlink command when it is mountable.
 
+## 🔌 Developing with the Plugin
+
+The repo is its own Claude Code marketplace, `orchx-maker-toolkit`, defined in
+`.claude-plugin/marketplace.json`. It holds four plugins, all sourced from the repo root:
+
+- `orchx-maker` ships the skills named in its `skills` array, and nothing else in
+  `.claude/skills/`.
+- `check-mermaid-artifact` ships that one skill, so it can be installed on its own.
+- `hot-reload-preview` ships only `browse`'s `SessionStart` autostart hook. It depends on
+  `orchx-maker`.
+- `openv` ships that skill along with its secrets guard hook.
+
+After changing a plugin entry or a skill that ships, validate both the plugins and the
+marketplace entries:
+```bash
+mise run build:claude   # tolerates only the CLAUDE.md-at-plugin-root warning
+mise run test:claude    # includes scripts/marketplace.test.cjs
+```
+
+Install from one of two sources. The commands below install `orchx-maker`. The other
+plugins install the same way, by name.
+
+- **Local checkout**: for development. `claude plugin list` shows
+  `Read from: <checkout>`, so edits take effect without reinstalling. The plugin follows
+  whatever branch that checkout is on. If you've installed `hot-reload-preview`, its hook
+  runs code from that branch at every session start.
+  ```bash
+  claude plugin marketplace add /path/to/orchx-maker-toolkit
+  claude plugin install orchx-maker@orchx-maker-toolkit
+  ```
+- **GitHub**: the published plugin. The marketplace is cloned over SSH and follows the
+  default branch. Refresh it after a merge with
+  `claude plugin marketplace update orchx-maker-toolkit`.
+  ```bash
+  claude plugin marketplace add uchilaka/orchx-maker-toolkit
+  claude plugin install orchx-maker@orchx-maker-toolkit
+  ```
+
+To switch sources, run `claude plugin marketplace remove orchx-maker-toolkit`, which
+also uninstalls every plugin from it. Then add the other source and install again.
+Plugin changes load only in new sessions, not in ones already running.
+
+Sessions opened in this repo also load the same skills from `.claude/skills/`. So with
+the plugin installed, each skill appears twice: plain, and as `<plugin>:<name>`. Turn the
+plugin off for this repo only, repeating the command for each plugin you've installed:
+```bash
+claude plugin disable orchx-maker@orchx-maker-toolkit --scope local
+```
+This writes `"enabledPlugins": {"orchx-maker@orchx-maker-toolkit": false}` to
+`.claude/settings.local.json`. The repo's `.gitignore` does not cover that file, so make
+sure your global gitignore does, and never commit it. Don't use `--scope project`: it
+writes to the committed `.claude/settings.json` and turns the plugin off for everyone.
+
+The plugins and `mise run install:claude-global` (see `CLAUDE.md`) are alternatives. Use
+the plugins to test what users install. Use `install:claude-global` for skills no plugin
+ships yet, such as `pr-review` or `link-refs-guard`. Don't do both for the same skill: a
+global symlink plus the plugin gives you two copies in every project.
+
 ## ⚖️ License
 
 By contributing, you agree that your contributions will be licensed under the project's **GPL-3.0** license.
