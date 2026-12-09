@@ -59,6 +59,15 @@ test('fails when the executable does not exist', MACOS, () => {
   assert.equal(line, `FAIL  ${LABEL}`);
 });
 
+// Only -x rejects this one: the bundle ID is fine and its plist is readable.
+test('fails when the executable is not executable', MACOS, () => {
+  const root = mkdtempSync(join(tmpdir(), 'bta-apps-'));
+  const bin = fakeApp(root, 'Google Chrome for Testing', 'com.google.chrome.for.testing');
+  chmodSync(bin, 0o644);
+  const { line } = run(['-y', 'chrome-devtools-mcp@1.10.1', `--executablePath=${bin}`]);
+  assert.equal(line, `FAIL  ${LABEL}`);
+});
+
 test('passes for Chrome for Testing, a path with spaces included', MACOS, () => {
   const root = mkdtempSync(join(tmpdir(), 'bta-apps-'));
   const bin = fakeApp(root, 'Google Chrome for Testing', 'com.google.chrome.for.testing');
