@@ -209,7 +209,8 @@ test('a hostile ABW_LOCK_WAIT_S runs nothing', () => {
 });
 
 // Remote Control: the payload doesn't carry it, so the script reads the session's own
-// file under ~/.claude/sessions. Each case is [session file content or null, expected tail].
+// file under ~/.claude/sessions. runRc writes this session's file as 2.json (or none when
+// null) beside a connected neighbour and any other files given, and returns the rendered line.
 const SID = '11111111-2222-3333-4444-555555555555';
 const runRc = (sessionFile, session_id = SID, others = {}) => {
   const home = tmpHome();
@@ -263,7 +264,7 @@ test('remote control: no segment when the state is unknown, and the bar still pr
 // prove the id pattern or grep's -F -- by themselves, since jq's equality check would
 // reject a wrong file anyway.
 test('remote control: a session_id with shell or glob characters shows no segment and runs nothing', () => {
-  const home = tmpHome();
+  const home = tmpHome(); // only a place for the canary; runRc makes its own home
   const pwned = path.join(home, 'pwned');
   const out = runRc(JSON.stringify({ sessionId: SID, bridgeSessionId: 'session_abc' }), `$(touch ${pwned})*`);
   assert.strictEqual(out, 'O · 5h – · 7d –');
