@@ -49,7 +49,7 @@ separate_app() {
 }
 check "test browser is a separate app (--executablePath)" separate_app
 
-check "session-end cleanup hook registered"       bash -c 'jq -e --arg c "$0" '"'"'[.hooks.SessionEnd[]?.hooks[]?.command] | any(endswith($c))'"'"' "$HOME/.claude/settings.json"' "browser-test-assist/scripts/chrome-test-profile-cleanup.py"
+check "session-end cleanup hook registered"        bash -c 'jq -e --arg c "$0" '"'"'[.hooks.SessionEnd[]?.hooks[]?.command] | any(endswith($c))'"'"' "$HOME/.claude/settings.json"' "browser-test-assist/scripts/chrome-test-profile-cleanup.py"
 
 # A profile can only be open in one Chrome process. If a manual login session
 # or a previous run's test browser is still holding it, the MCP launch fails on
