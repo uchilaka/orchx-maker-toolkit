@@ -39,6 +39,7 @@ coverage/
 !.claude/skills/pr-review
 !.claude/skills/triage-findings
 !.claude/skills/link-refs-guard
+!.claude/skills/name-tab
 
 # Local configuration files (dotenv)
 # Follows the dotenv convention: .env.<environment> holds shared defaults and is
