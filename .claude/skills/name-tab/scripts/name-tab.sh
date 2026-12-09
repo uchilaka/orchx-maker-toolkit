@@ -79,10 +79,9 @@ if command -v herdr >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # stable across the display-name/process-name mismatch.
   runtime_seg=""
   if [[ -n "${ORI_INVOKED_AS:-}" ]]; then
-    # "ori code" -> look for a process whose cmdline contains ".ori/code"
+    # "ori code" -> look for a process whose cmdline contains "ori/code"
     runtime_seg="$(printf '%s' "${ORI_INVOKED_AS}" | tr '[:upper:]' '[:lower:]' | tr -s ' ' '/' | sed 's:/*$::')"
   fi
-  # publish-prep: allow dependencies — `continue` is a bash keyword, not a command
   if [[ -n "$cwd" && -n "$runtime_seg" ]]; then
     panes_json="$(herdr pane list 2>/dev/null || true)"
     matched_tabs=""
@@ -117,8 +116,6 @@ if [[ -n "${ITERM_SESSION_ID:-}" ]]; then
   session_uuid="${ITERM_SESSION_ID#*:}"
   # The label goes in through argv, never interpolated into the script, so
   # quotes in it can't break out of the AppleScript string.
-# publish-prep: allow dependencies — `tell`, `repeat` and `end` are AppleScript
-  # keywords inside the string below, not shell commands
   script='on run argv
   set targetId to item 1 of argv
   set newName to item 2 of argv
