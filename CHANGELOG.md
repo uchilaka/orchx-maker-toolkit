@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0-alpha] - 2026-12-09
+
 ### Added
 - **`/spawn-tab`:** opens a new terminal tab, or a split pane with `--split`, running Claude Code, and hands it a first prompt or slash command. herdr is the first terminal it supports; elsewhere it exits 3 and opens nothing. If Claude stops at a startup question such as folder trust, it reports that and doesn't send the prompt, rather than answering for you. A tab already open with the same label stops it (exit 5), so asking twice for the same job doesn't start a second session; `--force` opens one anyway. Terminals are backends under `scripts/backends/`, so adding one doesn't change the skill's flags or exit codes. ([#67](https://github.com/uchilaka/orchx-maker-toolkit/pull/67))
 
