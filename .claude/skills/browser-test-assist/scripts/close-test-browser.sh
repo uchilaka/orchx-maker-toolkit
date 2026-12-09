@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Stop the Chrome that runs the test profile, and nothing else.
 #
-# Why this exists: the test browser is the same app as the user's everyday
-# Chrome. When two instances of one app are running, macOS sends `open <url>`
-# to the one that has been running longest, so a test browser left open
-# quietly receives every link opened from the terminal (/browse included),
-# even while the user's own Chrome window is in front.
+# Why this exists: a test browser left open holds the profile lock, and on a
+# setup that launches it from the user's everyday Chrome app it also catches
+# links. When two instances of one app are running, macOS sends `open <url>`
+# to the one that has been running longest, so that test browser quietly
+# receives every link opened from the terminal (/browse included), even while
+# the user's own Chrome window is in front. Launching Chrome for Testing
+# instead (see SKILL.md, Setup) removes the second part.
 #
 # Only the main process is signalled: it is the one whose command line has
 # --user-data-dir=<profile> and no --type= flag. Helper processes (renderer,

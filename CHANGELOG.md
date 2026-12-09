@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`/browser-test-assist` no longer leaves a browser that catches your terminal links.** The test browser was launched from `Google Chrome.app`, the same app as your everyday Chrome, and macOS sends a link opened from the terminal to that app's oldest running instance. Close-out only runs when the skill reaches its last step, and the `SessionEnd` backstop only when a session exits, so any other use of the chrome-devtools MCP, or a session left open for days, left a test Chrome behind to catch every link. Setup now registers the MCP with `--executablePath` pointing at Chrome for Testing, a separate app macOS never routes links to, and `check-setup.sh` fails when the MCP would launch the default browser's app. Re-run the registration in the skill's Setup step, then start a new session. `mise run test` now also runs the skill's `close-test-browser` tests, which it had skipped.
+
 ## [0.14.0-alpha] - 2026-12-09
 
 ### Added

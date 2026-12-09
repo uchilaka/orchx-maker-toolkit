@@ -27,7 +27,29 @@ check "usage statistics off"                       bash -c '[[ "$0" == *--no-usa
 check "workspace is capture root"                  bash -c '[[ "$0" == *"--workspace=$1"* ]]' "$args" "$CAPTURE_ROOT"
 check "capture root exists"                        test -d "$CAPTURE_ROOT"
 check "profile dir exists"                         test -d "$PROFILE_DIR"
-check "session-end cleanup hook registered"        bash -c 'jq -e --arg c "$0" '"'"'[.hooks.SessionEnd[]?.hooks[]?.command] | any(endswith($c))'"'"' "$HOME/.claude/settings.json"' "browser-test-assist/scripts/chrome-test-profile-cleanup.py"
+# The test browser must not be built from the default browser's app. macOS sends
+# `open <url>` to the default browser's bundle ID, and to its oldest instance when
+# several are running, so a test Chrome left open catches every link clicked in
+# the terminal. Chrome for Testing has its own bundle ID, so it never does.
+# BTA_DEFAULT_BROWSER_ID overrides the lookup, for tests.
+default_browser_id() {
+  if [[ -n "${BTA_DEFAULT_BROWSER_ID:-}" ]]; then echo "$BTA_DEFAULT_BROWSER_ID"; return; fi
+  plutil -convert json -o - "$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist" 2>/dev/null \
+    | jq -r '[.LSHandlers[]? | select(.LSHandlerURLScheme == "https") | .LSHandlerRoleAll][0] // empty'
+}
+separate_app() {
+  local exe app id default
+  exe="$(jq -r '.mcpServers["chrome-devtools"].args // [] | map(select(startswith("--executablePath="))) | .[0] // empty | sub("^--executablePath="; "")' "$HOME/.claude.json" 2>/dev/null)"
+  [[ -n "$exe" && -x "$exe" ]] || return 1
+  app="${exe%%.app/*}.app"
+  id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" || return 1
+  default="$(default_browser_id)"
+  # Bundle IDs compare case-insensitively: Launch Services stores them lowercased.
+  [[ -n "$id" && "$(tr '[:upper:]' '[:lower:]' <<<"$id")" != "$(tr '[:upper:]' '[:lower:]' <<<"${default:-com.google.chrome}")" ]]
+}
+check "test browser is a separate app (--executablePath)" separate_app
+
+check "session-end cleanup hook registered"       bash -c 'jq -e --arg c "$0" '"'"'[.hooks.SessionEnd[]?.hooks[]?.command] | any(endswith($c))'"'"' "$HOME/.claude/settings.json"' "browser-test-assist/scripts/chrome-test-profile-cleanup.py"
 
 # A profile can only be open in one Chrome process. If a manual login session
 # or a previous run's test browser is still holding it, the MCP launch fails on
