@@ -116,9 +116,9 @@ plugin off for this repo only, repeating the command for each plugin you've inst
 claude plugin disable orchx-maker@orchx-maker-toolkit --scope local
 ```
 This writes `"enabledPlugins": {"orchx-maker@orchx-maker-toolkit": false}` to
-`.claude/settings.local.json`. The repo's `.gitignore` does not cover that file, so make
-sure your global gitignore does, and never commit it. Don't use `--scope project`: it
-writes to the committed `.claude/settings.json` and turns the plugin off for everyone.
+`.claude/settings.local.json`, which the repo's `.gitignore` keeps out of commits. Don't
+use `--scope project`: it writes to the committed `.claude/settings.json` and turns the
+plugin off for everyone.
 
 The plugins and `mise run install:claude-global` (see `CLAUDE.md`) are alternatives. Use
 the plugins to test what users install. Use `install:claude-global` for skills no plugin
