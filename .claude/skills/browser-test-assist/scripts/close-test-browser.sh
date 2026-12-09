@@ -9,6 +9,8 @@
 # the user's own Chrome window is in front. Launching Chrome for Testing
 # instead (see SKILL.md, Setup) removes the second part.
 #
+# TODO(LAR-749): drop the legacy-setup story once Setup is the one place it lives.
+#
 # Only the main process is signalled: it is the one whose command line has
 # --user-data-dir=<profile> and no --type= flag. Helper processes (renderer,
 # GPU) carry --type= and exit with it. A profile path that only starts with the

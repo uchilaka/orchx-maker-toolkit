@@ -151,6 +151,8 @@ scenario. Evidence is quoted, not paraphrased.
 
 ### 5. Close out
 
+<!-- TODO(LAR-749): step 2 explains the old Google Chrome.app setup; Setup already does. -->
+
 1. `close_page` on pages you opened.
 2. **Close the test browser:** `${CLAUDE_SKILL_DIR}/scripts/close-test-browser.sh`. Every
    session ends this way, even a failed run. With Chrome for Testing a leftover browser
@@ -171,6 +173,7 @@ scenario. Evidence is quoted, not paraphrased.
   flags, then re-register with the new pinned version and re-run
   `${CLAUDE_SKILL_DIR}/scripts/check-setup.sh`. The pin is deliberate: `@latest` pulls
   unreviewed code into a process that drives a browser.
+<!-- TODO(LAR-748): warn in check-setup.sh when CfT falls behind stable Chrome, and set a bump cadence. -->
 - **Bumping Chrome for Testing:** it doesn't update itself the way everyday Chrome does,
   so it falls behind on security fixes until bumped. Re-run the Setup registration with
   the new `chrome@<version>` (from `npx -y @puppeteer/browsers@<pinned> list` or the

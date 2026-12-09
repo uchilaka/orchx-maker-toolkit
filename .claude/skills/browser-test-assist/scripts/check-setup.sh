@@ -40,6 +40,8 @@ default_browser_id() {
   plutil -convert json -o - "$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist" 2>/dev/null \
     | jq -r '[.LSHandlers[]? | select(.LSHandlerURLScheme == "https") | .LSHandlerRoleAll][0] // empty'
 }
+# TODO(LAR-747): require com.google.chrome.for.testing instead of "not the current
+# default", and accept the other --executablePath spellings.
 separate_app() {
   local exe app id default
   exe="$(jq -r '.mcpServers["chrome-devtools"].args // [] | map(select(startswith("--executablePath="))) | .[0] // empty | sub("^--executablePath="; "")' "$HOME/.claude.json" 2>/dev/null)"
