@@ -27,10 +27,13 @@ check "usage statistics off"                       bash -c '[[ "$0" == *--no-usa
 check "workspace is capture root"                  bash -c '[[ "$0" == *"--workspace=$1"* ]]' "$args" "$CAPTURE_ROOT"
 check "capture root exists"                        test -d "$CAPTURE_ROOT"
 check "profile dir exists"                         test -d "$PROFILE_DIR"
+
 # The test browser must not be built from the default browser's app. macOS sends
 # `open <url>` to the default browser's bundle ID, and to its oldest instance when
 # several are running, so a test Chrome left open catches every link clicked in
 # the terminal. Chrome for Testing has its own bundle ID, so it never does.
+# Unlike the one-liners above, this reads the flag from the args array rather
+# than the space-joined $args: the app path itself contains spaces.
 # BTA_DEFAULT_BROWSER_ID overrides the lookup, for tests.
 default_browser_id() {
   if [[ -n "${BTA_DEFAULT_BROWSER_ID:-}" ]]; then echo "$BTA_DEFAULT_BROWSER_ID"; return; fi
