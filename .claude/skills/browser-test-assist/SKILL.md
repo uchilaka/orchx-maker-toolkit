@@ -70,8 +70,11 @@ Run on first use, or whenever a tool call fails to launch the browser.
    not be holding it. Hand the user this block:
 
    ```bash
-   # Open the test profile in a normal window, log in to the test accounts, then quit (⌘Q)
-   open -na "${CFT_BIN%%.app/*}.app" --args --user-data-dir="$HOME/.cache/chrome-devtools-mcp/test-profile" --no-first-run
+   # Open the test profile in a normal window, log in to the test accounts, then quit (⌘Q).
+   # Reads the Chrome for Testing path from the MCP registration, so any shell works.
+   CFT_BIN="$(jq -r '.mcpServers["chrome-devtools"].args[] | select(startswith("--executablePath=")) | ltrimstr("--executablePath=")' ~/.claude.json)" \
+     && [ -x "$CFT_BIN" ] \
+     && open -na "${CFT_BIN%%.app/*}.app" --args --user-data-dir="$HOME/.cache/chrome-devtools-mcp/test-profile" --no-first-run
    ```
 
    Cookies persist in the profile, so this is a once-per-expiry chore, not per run.
