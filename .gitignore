@@ -41,6 +41,10 @@ coverage/
 !.claude/skills/link-refs-guard
 !.claude/skills/name-tab
 
+# Per-user Claude Code settings, such as a plugin turned off for this repo with
+# `claude plugin disable ... --scope local`. Never shared.
+.claude/settings.local.json
+
 # Local configuration files (dotenv)
 # Follows the dotenv convention: .env.<environment> holds shared defaults and is
 # committable; only *.local overrides are machine-specific. .env itself is
