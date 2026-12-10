@@ -304,3 +304,12 @@ test('with no config file, ticket ids are not checked but PR numbers are', () =>
   assert.strictEqual(bash('gh pr comment 1 --body "LAR-9"').status, 0);
   assert.strictEqual(bash('gh pr comment 1 --body "#9"').status, 2);
 });
+
+test('a linear: block alone links its teams through the workspace', () => {
+  const config = path.join(dir, 'linear.yml');
+  writeFileSync(config, 'linear:\n  workspace: acme\n  teams: [LAR]\n');
+  env.LINK_REFS_GUARD_CONFIG = config;
+  const r = bash('gh pr comment 1 --body "See LAR-1"');
+  assert.strictEqual(r.status, 2);
+  assert.match(r.stderr, /LAR-1 → https:\/\/linear\.app\/acme\/issue\/LAR-1/);
+});
