@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **`/name-tab`:** renames the terminal tab the session runs in — the herdr tab when inside herdr, otherwise the iTerm2 session. Coding-agent harnesses that reparent their tool shells (Ori and friends) never see herdr's `HERDR_TAB_ID`, so the script now finds the herdr pane whose foreground runtime runs from the current directory and renames its tab, only when exactly one pane matches; ambiguous matches stay quiet rather than risk the wrong tab. Publishes through the `orchx-maker` plugin like `spawn-tab`. ([#79](https://github.com/uchilaka/orchx-maker-toolkit/pull/79))
 
+### Changed
+- **The `/agentic-backlog-worker` status line shows Remote Control.** It ends with `RC on` or `RC off` for the session it's drawn in, read from that session's file under `~/.claude/sessions/`, because the status line payload doesn't carry it. That file isn't a documented interface, so when it can't be read the segment is left out and the rest of the line is unchanged.
+
 ### Fixed
 - **`/browser-test-assist` no longer leaves a browser that catches your terminal links.** The test browser was launched from `Google Chrome.app`, the same app as your everyday Chrome, and macOS sends a link opened from the terminal to that app's oldest running instance. Close-out only runs when the skill reaches its last step, and the `SessionEnd` backstop only when a session exits, so any other use of the chrome-devtools MCP, or a session left open for days, left a test Chrome behind to catch every link. Setup now registers the MCP with `--executablePath` pointing at Chrome for Testing, a separate app macOS never routes links to, and `check-setup.sh` fails when the MCP would launch the default browser's app. Re-run the registration in the skill's Setup step, then start a new session. `mise run test` now also runs the skill's `close-test-browser` tests, which it had skipped.
 

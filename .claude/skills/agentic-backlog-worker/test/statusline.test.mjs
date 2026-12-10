@@ -207,3 +207,72 @@ test('a hostile ABW_LOCK_WAIT_S runs nothing', () => {
   assert.ok(!existsSync(pwned), 'the payload in ABW_LOCK_WAIT_S must not run');
   assert.strictEqual(saved(home).five_hour.used_percentage, 19);
 });
+
+// Remote Control: the payload doesn't carry it, so the script reads the session's own
+// file under ~/.claude/sessions. runRc writes this session's file as 2.json (or none when
+// null) beside a connected neighbour and any other files given, and returns the rendered line.
+const SID = '11111111-2222-3333-4444-555555555555';
+const runRc = (sessionFile, session_id = SID, others = {}) => {
+  const home = tmpHome();
+  const dir = path.join(home, '.claude', 'sessions');
+  mkdirSync(dir, { recursive: true });
+  // A neighbour that is connected, to prove another session's state is never shown.
+  writeFileSync(path.join(dir, '1.json'), JSON.stringify({ pid: 1, sessionId: 'other', bridgeSessionId: 'session_x' }));
+  for (const [name, content] of Object.entries(others)) writeFileSync(path.join(dir, name), content);
+  if (sessionFile !== null) writeFileSync(path.join(dir, '2.json'), sessionFile);
+  const r = spawnSync('bash', [SCRIPT], {
+    input: JSON.stringify({ model: { display_name: 'O' }, session_id }),
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home, ABW_STATUSLINE_FOREGROUND: '1' },
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+
+test('remote control: on when this session has a bridge id, off when it has none', () => {
+  const on = runRc(JSON.stringify({ pid: 2, sessionId: SID, bridgeSessionId: 'session_abc' }));
+  assert.strictEqual(on, 'O · 5h – · 7d – · \x1b[32mRC on\x1b[0m');
+  const off = runRc(JSON.stringify({ pid: 2, sessionId: SID }));
+  assert.strictEqual(off, 'O · 5h – · 7d – · \x1b[2mRC off\x1b[0m');
+  const nulled = runRc(JSON.stringify({ pid: 2, sessionId: SID, bridgeSessionId: null }));
+  assert.strictEqual(nulled, 'O · 5h – · 7d – · \x1b[2mRC off\x1b[0m', 'a null bridge id reads as off');
+});
+
+test('remote control: a file that only mentions the id, sorting first, does not hide this session', () => {
+  // 0.json sorts before 2.json and holds the id in another field. The lookup must
+  // skip it and still find this session's own file.
+  const decoy = JSON.stringify({ pid: 0, sessionId: 'decoy', parent: SID });
+  const on = runRc(JSON.stringify({ pid: 2, sessionId: SID, bridgeSessionId: 'session_abc' }), SID, { '0.json': decoy });
+  assert.strictEqual(on, 'O · 5h – · 7d – · \x1b[32mRC on\x1b[0m');
+});
+
+test('remote control: no segment when the state is unknown, and the bar still prints', () => {
+  const bare = 'O · 5h – · 7d –';
+  assert.strictEqual(runRc(null), bare, 'no file for this session');
+  assert.strictEqual(runRc(`{"sessionId":"${SID}", broken`), bare, 'corrupt session file');
+  assert.strictEqual(runRc(JSON.stringify({ sessionId: SID, bridgeSessionId: 'session_abc' }), null), bare, 'payload with no session id');
+  // The id sits in the file, but as another field: not this session's file.
+  assert.strictEqual(runRc(JSON.stringify({ sessionId: 'other', parent: SID, bridgeSessionId: 'session_abc' })), bare, 'id matched outside sessionId');
+  // Valid JSON that isn't an object: the array one matches the lookup's sessionId
+  // pair, so only jq's type check keeps it out.
+  assert.strictEqual(runRc(JSON.stringify([{ sessionId: SID, bridgeSessionId: 'session_abc' }])), bare, 'array');
+  assert.strictEqual(runRc(JSON.stringify(SID)), bare, 'bare string');
+  assert.strictEqual(runRc('null'), bare, 'null');
+});
+
+// These pin the outcome: nothing runs and no other session's state shows. They can't
+// prove the id pattern or grep's -F -- by themselves, since jq's equality check would
+// reject a wrong file anyway.
+test('remote control: a session_id with shell or glob characters shows no segment and runs nothing', () => {
+  const home = tmpHome(); // only a place for the canary; runRc makes its own home
+  const pwned = path.join(home, 'pwned');
+  const out = runRc(JSON.stringify({ sessionId: SID, bridgeSessionId: 'session_abc' }), `$(touch ${pwned})*`);
+  assert.strictEqual(out, 'O · 5h – · 7d –');
+  assert.ok(!existsSync(pwned));
+});
+
+test('remote control: a session_id starting with "-" is matched as data, not read as a grep option', () => {
+  const id = '-r-e-x';
+  const out = runRc(JSON.stringify({ pid: 2, sessionId: id, bridgeSessionId: 'session_abc' }), id);
+  assert.strictEqual(out, 'O · 5h – · 7d – · \x1b[32mRC on\x1b[0m');
+});
