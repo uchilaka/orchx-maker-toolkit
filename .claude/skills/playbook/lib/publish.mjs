@@ -1,0 +1,138 @@
+// Sends a playbook to a destination. Each one can say whether it's ready, read back what is
+// published there now, and write a new version of it.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { expand, PlaybookError } from './config.mjs';
+import { parse } from './document.mjs';
+import { slug } from './library.mjs';
+import * as notionPage from './notion.mjs';
+
+const hash = (text) => createHash('sha256').update(text.trim()).digest('hex');
+const withTemp = async (fn) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'playbook-'));
+  try {
+    return await fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+const KINDS = {
+  gist: (d, { exec }) => {
+    const gh = (...args) => {
+      const r = exec('gh', args);
+      if (!r.ok) throw new PlaybookError(`gh ${args[0]} ${args[1]} failed: ${r.err ?? ''}`.trim());
+      return r.out;
+    };
+    const name = (doc) => `${slug(doc.title)}.md`;
+    return {
+      about: `${d.public ? 'public' : 'secret'} GitHub gist${d.public ? '' : ' (anyone with the link can read it)'}`,
+      notReady: () => (exec('gh', ['auth', 'status']).ok ? null : 'gh is not signed in'),
+      read: (last) => gh('gist', 'view', last.id, '--raw', '--filename', last.name),
+      write: (doc, last) => withTemp((dir) => {
+        const file = path.join(dir, last?.name ?? name(doc));
+        fs.writeFileSync(file, doc.text);
+        if (last) {
+          gh('gist', 'edit', last.id, '--filename', last.name, file);
+          return last;
+        }
+        const url = gh('gist', 'create', file, '--desc', doc.title, ...(d.public ? ['--public'] : [])).trim().split('\n').at(-1);
+        return { id: url.split('/').at(-1), url, name: path.basename(file) };
+      }),
+    };
+  },
+
+  notion: (d, { env, notion, exportDiagrams }) => {
+    const api = () => notion(env[d.token_env]);
+    return {
+      about: 'Notion page, visible to whoever can see its parent page',
+      notReady: () => (env[d.token_env] ? null : `${d.token_env} isn't set in this shell`),
+      read: (last) => notionPage.read(api(), last.id),
+      write: (doc, last) => withTemp(async (dir) => {
+        const count = doc.fences.filter((f) => f.lang === 'mermaid').length;
+        const files = count ? exportDiagrams(doc.file, dir) : [];
+        if (files.length !== count) throw new PlaybookError(`exported ${files.length} of ${count} diagrams`);
+        const images = files.map((f) => ({ name: path.basename(f), bytes: fs.readFileSync(f) }));
+        return notionPage.write(api(), { page: last, parent: d.parent, title: doc.title, text: doc.text, images });
+      }),
+    };
+  },
+
+  folder: (d, { env }) => {
+    const target = (doc) => path.join(expand(d.path, env), `${slug(doc.title)}.md`);
+    return {
+      about: `file in ${d.path}; committing and deploying it stays with you`,
+      notReady: () => null,
+      // A file already there that this skill has no record of belongs to someone else.
+      foreign: (doc) => fs.existsSync(target(doc)),
+      read: (last) => fs.readFileSync(last.id, 'utf8'),
+      write: (doc, last) => {
+        const file = last?.id ?? target(doc);
+        const matter = Object.entries({ title: doc.title, ...d.front_matter }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, `---\n${matter.join('\n')}\n---\n\n${doc.body}`);
+        return { id: file, url: file };
+      },
+    };
+  },
+
+  manual: (d) => ({ about: `by hand at ${d.url}`, manual: true, notReady: () => null }),
+};
+
+export function destinations(config, ctx) {
+  const all = { ...config.destinations };
+  // With nothing configured under that name, a signed-in gh is enough for a secret gist.
+  if (!Object.values(all).some((d) => d.type === 'gist') && ctx.exec('gh', ['auth', 'status']).ok) all.gist ??= { type: 'gist' };
+  return Object.entries(all).map(([name, d]) => ({ name, ...KINDS[d.type](d, ctx) }));
+}
+
+const recordFile = (env) => path.join(env.HOME, '.claude', 'state', 'playbook', 'published.json');
+const loadRecords = (env) => {
+  const file = recordFile(env);
+  if (!fs.existsSync(file)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    throw new PlaybookError(`${file} isn't valid JSON. Without it, publishing could make a second copy, so fix or remove it first`);
+  }
+};
+function saveRecord(env, key, record) {
+  const file = recordFile(env);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ ...loadRecords(env), [key]: record }, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+export async function publish(file, dest, { commit, overwrite, env, print }) {
+  const text = fs.readFileSync(file, 'utf8');
+  const doc = { ...parse(text), text, file };
+  const key = `${dest.name}:${fs.realpathSync(file)}`;
+  const last = loadRecords(env)[key];
+
+  print(`"${doc.title}" → ${dest.name}: ${dest.about}`);
+  if (dest.manual) {
+    print('This destination has no API here. Open the rendered preview, copy the article, paste it into the editor above, then add each diagram as an image.');
+    return 0;
+  }
+  print(last ? `Updates ${last.url}, last published ${last.at.slice(0, 10)}` : 'Creates a new one');
+  const why = dest.notReady();
+  if (why) throw new PlaybookError(why);
+  if (!last && dest.foreign?.(doc)) {
+    print('A file with that name is already there, and this skill did not write it. Nothing published.');
+    return 3;
+  }
+  if (last && !overwrite && hash(await dest.read(last)) !== last.hash) {
+    print('The published copy was edited since then. Nothing published. Bring those edits into the draft, or pass --overwrite to replace them.');
+    return 3;
+  }
+  if (!commit) {
+    print('Preview only. Pass --commit to publish.');
+    return 0;
+  }
+  const made = await dest.write(doc, last);
+  saveRecord(env, key, { id: made.id, url: made.url, name: made.name, at: new Date().toISOString(), hash: hash(await dest.read(made)) });
+  print(`Published: ${made.url}`);
+  return 0;
+}

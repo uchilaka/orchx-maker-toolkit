@@ -1,0 +1,335 @@
+// Run: node --test test/playbook.test.mjs
+// Everything outside the temp folder is faked: no network, no gh, no Notion.
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { run } from '../lib/cli.mjs';
+import { parseYaml } from '../lib/config.mjs';
+import { client } from '../lib/notion.mjs';
+
+const LABEL = '# where: project root | who: operator | secrets: none | does: read-only';
+const good = (title = 'Restart the shop', extra = '') =>
+  `# ${title}\n\nUse this when the shop is down.\n\n\`\`\`bash\n${LABEL}\nbin/restart\n\`\`\`\n${extra}`;
+const MAIL = 'you@example.com';
+// Built from parts, so the repo's own scan for home folders doesn't stop on it.
+const HOME_DIR = ['', 'Users', 'sam'].join('/');
+const DIAGRAM = '\n```mermaid\nflowchart LR\n  a --> b\n```\n';
+const NOTION = 'destinations:\n  lab:\n    type: notion\n    parent: abc\n    token_env: NOTION_TOKEN\n';
+
+let root, home, repo, env, commands, notion, gist;
+
+// Keeps pages and blocks in memory, and answers the calls the publisher makes.
+function fakeNotion() {
+  let n = 0;
+  const id = () => `id${++n}`;
+  const pages = new Map();
+  return {
+    pages,
+    failUploads: false,
+    async request(verb, url, body) {
+      const [, kind, key, rest] = url.split('?')[0].split('/');
+      const blocks = () => pages.get(key).blocks;
+      if (verb === 'POST' && kind === 'pages') {
+        const page = id();
+        pages.set(page, { title: body.properties.title.title[0].text.content, parent: body.parent.page_id, blocks: [] });
+        return { id: page, url: `https://notion.test/${page}` };
+      }
+      if (kind === 'file_uploads') {
+        if (this.failUploads) throw new Error('upload failed');
+        return { id: key ?? id() };
+      }
+      if (rest === 'markdown' && verb === 'PATCH') {
+        pages.get(key).blocks = body.replace_content.new_str.split('\n\n').map((text) => ({ id: id(), text }));
+        return {};
+      }
+      if (rest === 'markdown') {
+        const text = blocks().map((b) => b.text ?? `<image source="https://files.test/${b.upload}?sig=${++n}" />`);
+        return { markdown: text.join('\n\n'), truncated: false, unknown_block_ids: [] };
+      }
+      if (rest === 'children' && verb === 'GET') {
+        return {
+          results: blocks().map((b) => ({
+            id: b.id, type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: b.text ?? '' }] },
+          })),
+          next_cursor: null,
+        };
+      }
+      if (rest === 'children') {
+        const at = blocks().findIndex((b) => b.id === body.position.after_block.id);
+        blocks().splice(at + 1, 0, { id: id(), upload: body.children[0].image.file_upload.id });
+        return {};
+      }
+      if (kind === 'pages') {
+        pages.get(key).title = body.properties.title.title[0].text.content;
+        return {};
+      }
+      if (verb === 'DELETE') {
+        for (const p of pages.values()) p.blocks = p.blocks.filter((b) => b.id !== key);
+        return {};
+      }
+      throw new Error(`unexpected ${verb} ${url}`);
+    },
+  };
+}
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'playbook-')));
+  home = path.join(root, 'home');
+  repo = path.join(root, 'work', 'shop');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(home);
+  env = { HOME: home, NOTION_TOKEN: 'ntn_secret' };
+  commands = [];
+  gist = null;
+  notion = fakeNotion();
+});
+afterEach(() => fs.rmSync(root, { recursive: true }));
+
+const write = (file, text) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  return file;
+};
+const configure = (yaml) => write(path.join(home, '.config/playbook/config.yml'), yaml);
+
+function fakeGh(cmd, args) {
+  commands.push([cmd, ...args]);
+  if (args[0] === 'auth') return { ok: true, out: '' };
+  if (args[1] === 'view') return { ok: gist !== null, out: gist ?? '' };
+  gist = fs.readFileSync(args[1] === 'create' ? args[2] : args.at(-1), 'utf8');
+  return { ok: true, out: 'https://gist.github.com/u/abc123\n' };
+}
+const gistVerbs = () => commands.map((c) => c[2]).filter((v) => v === 'create' || v === 'edit');
+
+async function cli(args, { cwd = repo, exec = fakeGh } = {}) {
+  let out = '';
+  const status = await run(args, {
+    env, cwd, exec,
+    print: (line) => { out += `${line}\n`; },
+    notion: () => notion,
+    exportDiagrams: (file, dir) => [write(path.join(dir, 'd-1.png'), 'PNG')],
+  });
+  return { status, out };
+}
+const publish = (text, to, ...flags) =>
+  cli(['publish', write(path.join(root, 'restart.md'), text), '--to', to, ...flags]);
+
+// --- config
+
+test('reads nested maps, scalars and lists, and drops comments', () => {
+  assert.deepEqual(parseYaml('a: 1 # note\nb:\n  c: "x: y"\n  d: true\n  e: [p, q]\nf: https://x.test/#top\n'), {
+    a: 1, b: { c: 'x: y', d: true, e: ['p', 'q'] }, f: 'https://x.test/#top',
+  });
+});
+
+test('refuses YAML it would misread', () => {
+  for (const bad of ['a: "open', 'a: {b: 1}', 'a: |', 'a: 1\n  b: 2', 'a: 1\na: 2', '- a']) {
+    assert.throws(() => parseYaml(bad), /line \d/, bad);
+  }
+});
+
+test('a config it cannot read is an error, never a guess', async () => {
+  configure('destinations: [\n');
+  const { status, out } = await cli(['destinations']);
+  assert.equal(status, 2);
+  assert.match(out, /config\.yml.*line 1/);
+});
+
+// --- where
+
+test("a project's drafts go in its docs folder by default", async () => {
+  assert.equal((await cli(['where', 'Restart the shop!'])).out, `${repo}/docs/playbooks/restart-the-shop.md\n`);
+});
+
+test('a worktree uses the name of its main repo', async () => {
+  const tree = path.join(root, 'work', 'shop-worktrees', 'fix');
+  write(path.join(tree, '.git'), `gitdir: ${repo}/.git/worktrees/fix\n`);
+  configure('project_drafts: ~/plans/{project}/playbooks\n');
+  assert.equal((await cli(['where', 'X'], { cwd: tree })).out, `${home}/plans/shop/playbooks/x.md\n`);
+});
+
+test('user scope, and folders outside a repo, use the user location', async () => {
+  assert.equal((await cli(['where', 'X', '--scope', 'user'])).out, `${home}/playbooks/x.md\n`);
+  assert.equal((await cli(['where', 'X'], { cwd: home })).out, `${home}/playbooks/x.md\n`);
+});
+
+// --- find
+
+test('ranks a title match above a passing mention', async () => {
+  write(path.join(repo, 'docs/playbooks/other.md'), '# Deploy\n\nIf it fails, restart the shop.\n');
+  const best = write(path.join(home, 'playbooks/restart.md'), good());
+  const { status, out } = await cli(['find', 'restart', 'shop']);
+  assert.equal(status, 0);
+  const lines = out.trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].includes(best));
+});
+
+test("searches every project's drafts, extra folders and installed skills", async () => {
+  configure('project_drafts: ~/plans/{project}/playbooks\nsearch: [~/notes]\n');
+  write(path.join(home, 'plans/bank/playbooks/a.md'), '# Rotate keys\n');
+  write(path.join(home, 'notes/b.md'), '# Rotate keys again\n');
+  write(path.join(home, '.claude/skills/vault/PLAYBOOK.md'), '# Rotate keys by hand\n');
+  assert.equal((await cli(['find', 'rotate keys'])).out.trim().split('\n').length, 3);
+});
+
+test('exits 1 when nothing matches', async () => {
+  write(path.join(home, 'playbooks/a.md'), good());
+  assert.equal((await cli(['find', 'billing'])).status, 1);
+});
+
+// --- check
+
+const check = (text) => cli(['check', write(path.join(root, 'p.md'), text)]);
+
+test('a clean playbook passes', async () => assert.equal((await check(good())).status, 0));
+
+test('reports every problem at once', async () => {
+  const { status, out } = await check(
+    `# T\n\nMail ${MAIL} from ${HOME_DIR} on 203.0.113.12.\n\n[CONFIRM: which port?]\n\n\`\`\`sh\nls\n\`\`\`\n`);
+  assert.equal(status, 1);
+  for (const word of ['email', 'home folder', 'IP address', 'CONFIRM', 'shell sample']) assert.ok(out.includes(word), word);
+});
+
+test('names a token without printing it', async () => {
+  const { out } = await check(good('T', '\nUse ntn_abcdefgh12345678.\n'));
+  assert.match(out, /token/);
+  assert.ok(!out.includes('abcdefgh'));
+});
+
+test('allows near misses', async () => {
+  assert.equal((await check(good('T', '\nRuby 3.4.7 lives in ~/.local, see step-12.\n'))).status, 0);
+});
+
+test("stops on the user's own private patterns", async () => {
+  configure('private:\n  ticket ID: \'\\bSHOP-\\d+\'\n');
+  assert.match((await check(good('T', '\nSee SHOP-12.\n'))).out, /ticket ID/);
+});
+
+test('wants a title', async () => assert.match((await check('No title\n')).out, /title/));
+
+test('the shell sample rule can be turned off', async () => {
+  configure('shell_sample_label: false\n');
+  assert.equal((await check('# T\n\n```sh\nls\n```\n')).status, 0);
+});
+
+// --- destinations
+
+test('says what is ready without showing tokens', async () => {
+  configure(`${NOTION}  prod:\n    type: notion\n    parent: abc\n    token_env: MISSING\n  letter:\n    type: manual\n    url: https://x.test\n`);
+  const { out } = await cli(['destinations']);
+  assert.match(out, /^lab .*ready/m);
+  assert.match(out, /^prod .*MISSING isn't set/m);
+  assert.match(out, /^letter .*by hand/m);
+  assert.ok(!out.includes('ntn_secret'));
+});
+
+test('offers a gist without config only when gh is signed in', async () => {
+  assert.match((await cli(['destinations'])).out, /^gist .*ready/m);
+  assert.doesNotMatch((await cli(['destinations'], { exec: () => ({ ok: false, out: '' }) })).out, /gist/);
+});
+
+test('a destination type it does not know is an error', async () => {
+  configure('destinations:\n  x:\n    type: carrier-pigeon\n');
+  assert.equal((await cli(['destinations'])).status, 2);
+});
+
+// --- publish
+
+test('only previews until --commit', async () => {
+  const { status, out } = await publish(good(), 'gist');
+  assert.equal(status, 0);
+  assert.match(out, /secret/);
+  assert.deepEqual(gistVerbs(), []);
+});
+
+test('refuses a playbook with problems', async () => {
+  assert.equal((await publish(good('T', `\n${MAIL}\n`), 'gist', '--commit')).status, 1);
+  assert.deepEqual(gistVerbs(), []);
+});
+
+test('an unknown destination names the known ones', async () => {
+  const { status, out } = await publish(good(), 'nope');
+  assert.equal(status, 2);
+  assert.match(out, /gist/);
+});
+
+test('creates a secret gist, then edits the same one', async () => {
+  await publish(good(), 'gist', '--commit');
+  await publish(good('Restart the shop', '\nMore.\n'), 'gist', '--commit');
+  assert.deepEqual(gistVerbs(), ['create', 'edit']);
+  assert.ok(!commands.flat().includes('--public'));
+  assert.match(gist, /More\./);
+});
+
+test('stops when someone edited the published copy', async () => {
+  configure(NOTION);
+  await publish(good(), 'lab', '--commit');
+  const [page] = notion.pages.values();
+  page.blocks.push({ id: 'x', text: 'Edited by a person' });
+  const texts = () => page.blocks.map((b) => b.text);
+  const { status, out } = await publish(good(), 'lab', '--commit');
+  assert.equal(status, 3);
+  assert.match(out, /--overwrite/);
+  assert.ok(texts().includes('Edited by a person'));
+  assert.equal((await publish(good(), 'lab', '--commit', '--overwrite')).status, 0);
+  assert.ok(!texts().includes('Edited by a person'));
+});
+
+test('Notion gets one child page, with diagrams as images, updated in place', async () => {
+  configure(NOTION);
+  const text = good('Restart the shop',
+    `${DIAGRAM}\n<details>\n<summary>First-time setup</summary>\n\nInstall it.\n\n</details>\n`);
+  for (let i = 0; i < 2; i += 1) assert.equal((await publish(text, 'lab', '--commit')).status, 0);
+  assert.equal(notion.pages.size, 1);
+  const [page] = notion.pages.values();
+  assert.deepEqual([page.title, page.parent], ['Restart the shop', 'abc']);
+  const body = page.blocks.map((b) => b.text ?? 'IMAGE');
+  assert.equal(body.filter((t) => t === 'IMAGE').length, 1);
+  assert.ok(!body.some((t) => t.includes('PLAYBOOKIMAGE') || t.startsWith('# ')));
+  assert.ok(body.some((t) => t.includes('<toggle>\nFirst-time setup')));
+  assert.ok(body.some((t) => t.includes('flowchart LR')));
+});
+
+test('a failed upload leaves the Notion page alone', async () => {
+  configure(NOTION);
+  await publish(good('T', DIAGRAM), 'lab', '--commit');
+  const [page] = notion.pages.values();
+  const before = structuredClone(page.blocks);
+  notion.failUploads = true;
+  assert.equal((await publish(good('T', DIAGRAM), 'lab', '--commit')).status, 2);
+  assert.deepEqual(page.blocks, before);
+});
+
+test("a folder gets front matter, and never replaces a file it didn't write", async () => {
+  configure('destinations:\n  blog:\n    type: folder\n    path: ~/blog/posts\n    front_matter:\n      draft: true\n');
+  assert.equal((await publish(good(), 'blog', '--commit')).status, 0);
+  const post = path.join(home, 'blog/posts/restart-the-shop.md');
+  assert.match(fs.readFileSync(post, 'utf8'), /^---\ntitle: "Restart the shop"\ndraft: true\n---\n\nUse this/);
+  fs.writeFileSync(post, 'mine');
+  assert.equal((await publish(good(), 'blog', '--commit')).status, 3);
+  assert.equal(fs.readFileSync(post, 'utf8'), 'mine');
+});
+
+test('a manual destination explains the steps and sends nothing', async () => {
+  configure('destinations:\n  letter:\n    type: manual\n    url: https://x.test/new\n');
+  const { status, out } = await publish(good(), 'letter', '--commit');
+  assert.equal(status, 0);
+  assert.match(out, /https:\/\/x\.test\/new/);
+});
+
+test('the Notion client waits out a rate limit, and hides the token and signed links in errors', async () => {
+  const answers = [
+    new Response('{}', { status: 429, headers: { 'retry-after': '2' } }),
+    new Response('{"id":"p"}', { status: 200 }),
+    new Response(JSON.stringify({ message: 'bad ntn_secret at https://files.test/a.png?sig=abc' }), { status: 400 }),
+  ];
+  const waits = [];
+  const api = client('ntn_secret', { fetch: async () => answers.shift(), wait: async (ms) => waits.push(ms) });
+  assert.deepEqual(await api.request('GET', '/pages/p'), { id: 'p' });
+  assert.deepEqual(waits, [2000]);
+  await assert.rejects(api.request('GET', '/pages/p'), (e) =>
+    /400/.test(e.message) && !e.message.includes('ntn_secret') && !e.message.includes('sig='));
+});
