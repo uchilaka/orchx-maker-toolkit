@@ -62,7 +62,7 @@ git clone https://github.com/Chris-Graffagnino/explain-diff.git
 **Claude Code** — reads `~/.claude/skills/` (user) or `.claude/skills/` (project):
 
 ```sh
-ln -s "$(pwd)/explain-diff" ~/.claude/skills/explain-diff        # every project
+ln -s "$(pwd)/explain-diff" ~/.claude/skills/        # every project
 # — or, project-only:
 mkdir -p .claude/skills && ln -s "$(pwd)/explain-diff" .claude/skills/explain-diff
 ```
