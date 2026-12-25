@@ -144,8 +144,9 @@ export function check(page, loader) {
     if (!SCRIPT_HOSTS.some((h) => m[1].startsWith(h))) problems.push(`script from ${m[1]} is blocked in artifacts`);
   }
 
+  // The whole file, comments included: they aren't content, but they ship.
   for (const [re, what] of SECRETS) {
-    const hit = html.match(re);
+    const hit = page.match(re);
     if (hit) problems.push(`looks like ${what} ("${hit[0].slice(0, 12)}…"); replace the value with <redacted>`);
   }
 

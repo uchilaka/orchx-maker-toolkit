@@ -231,6 +231,7 @@ test('scripts: only allowlisted hosts', () => {
 test('secrets copied from a diff are caught', () => {
   for (const s of ['AKIA' + 'ABCDEFGHIJKLMNOP', 'ghp_' + 'a'.repeat(36), 'sk-ant-' + 'b'.repeat(30), '-----BEGIN RSA PRIVATE KEY-----', 'API_KEY="' + 'c1'.repeat(10) + '"']) {
     expectProblem(PAGE.replace('<p class="lede">', `<p class="lede">${s} `), /replace the value with <redacted>/);
+    expectProblem(PAGE.replace('<p class="lede">', `<!-- from the diff: ${s} --><p class="lede">`), /replace the value with <redacted>/);
   }
 });
 
