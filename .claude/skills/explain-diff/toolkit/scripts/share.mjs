@@ -19,12 +19,14 @@
 //                                               page to the Pages repo and comment its URL on the
 //                                               PR. Prints `published <url>` or `local <path>:
 //                                               <reason>`. Never prompts: the overlay asks first.
-//   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--unattended]
+//   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--accept-warning] [--unattended]
 //                                               draw the page's diagrams into a copy and attach it
 //                                               to the PR with gh pr-artifact, tied to the commit
 //                                               the page explains (its full sha). Prints
 //                                               `attached <url>` or `local <path>: <reason>`.
 //                                               Never prompts, never installs the extension.
+//                                               A warning (a public repo, someone else's PR, a
+//                                               security label) stops it until --accept-warning.
 //   share.mjs setup-pages [--unattended]        create the public Pages repo (robots.txt, index.html)
 //                                               and enable Pages from main; refuses unattended.
 //
@@ -109,13 +111,19 @@ export function inlinedMermaid(page) {
 // header comment spells out a block, and quiz data may quote one), so they're dropped
 // first. check-page.mjs counts blocks with this too, so the two can't disagree about
 // whether a page needs the runtime.
+// NOT_CONTENT has no capture groups: drawMermaid joins it with MERMAID_BLOCK, whose \1
+// counts from the start of the joined pattern.
 const NOT_CONTENT = /<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>/g;
 const MERMAID_BLOCK = /<pre\b[^>]*\bclass=(["'])(?:(?!\1).)*(?<![\w-])mermaid(?![\w-])(?:(?!\1).)*\1[^>]*>([\s\S]*?)<\/pre>/g;
 export const mermaidBlocks = (page) => [...page.replace(NOT_CONTENT, '').matchAll(MERMAID_BLOCK)].map((m) => m[2]);
 
-export function inlineMermaid(page, loader) {
+const withoutRuntime = (page) => {
   const span = inlinedSpan(page);
-  const html = span ? page.slice(0, span[0]) + page.slice(span[1]) : page;
+  return span ? page.slice(0, span[0]) + page.slice(span[1]) : page;
+};
+
+export function inlineMermaid(page, loader) {
+  const html = withoutRuntime(page);
   if (mermaidBlocks(html).length === 0) return html;
   if (!loader) throw new Error('the page has mermaid diagrams, and drawing them needs the browse skill (its mermaid-loader.mjs) installed beside this one; install it, or redraw the diagrams as inline SVG');
   const end = html.lastIndexOf('</body>');
@@ -146,13 +154,51 @@ ${CLOSE}
   return html.slice(0, end) + scripts + html.slice(end);
 }
 
-// The text a browser reads from a block, for the entities a page escapes with.
-const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", nbsp: '\u00a0' };
-const textOf = (html) => html.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(\w+));/gi, (all, dec, hex, name) =>
-  (dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16)) : ENTITIES[name] ?? all));
+// The text a browser reads from escaped markup. A name missing here throws, because
+// passing it on as it is would draw the wrong text or stop mermaid parsing the diagram.
+const ENTITIES = {
+  lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", nbsp: '\u00a0', rarr: '→', larr: '←', harr: '↔', mdash: '—', ndash: '–',
+  hellip: '…', middot: '·', bull: '•', times: '×', ge: '≥', le: '≤', ne: '≠', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', check: '✓',
+};
+const unescape = (text) => text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]\w*));/gi, (all, dec, hex, name) => {
+  if (dec) return String.fromCodePoint(Number(dec));
+  if (hex) return String.fromCodePoint(parseInt(hex, 16));
+  if (!Object.hasOwn(ENTITIES, name)) throw new Error(`it uses ${all}; write the character itself`);
+  return ENTITIES[name];
+});
+// A block's source as its textContent would give it: a <pre>'s first newline isn't
+// content (mermaid's `---` front matter has to come first), and neither are comments.
+const sourceOf = (html) => unescape(html.replace(NOT_CONTENT, '').replace(/^\r?\n/, ''));
 
-// A drawing goes into the page as markup, so it may carry nothing that runs or loads.
-const UNSAFE_SVG = /<script\b|@import|\son\w+\s*=|\b(?:src|href)\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)|url\(\s*["']?\s*(?:https?:|\/\/)/i;
+// A drawing goes into the page as markup, and its labels can come from someone else's
+// PR. So only tags that draw are let in, and only what's inside a tag or a <style> is
+// judged: a label may say "retry once = true". <foreignObject> would let HTML back in,
+// and <set> and <animate> can rewrite a link after it was checked.
+const SVG_TAGS = new Set(`svg g defs symbol use style title desc a path rect circle ellipse line polyline polygon text tspan textPath
+  marker clipPath mask pattern linearGradient radialGradient stop filter feBlend feColorMatrix feComposite feDropShadow feFlood
+  feGaussianBlur feMerge feMergeNode feOffset`.split(/\s+/));
+const SVG_TAG = /<\/?([A-Za-z][\w:-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>/g;
+
+// What makes a drawing unfit for the page, or null.
+function unsafeSvg(svg) {
+  let problem = null;
+  // A backslash could spell `url` or `@import` in a way the patterns wouldn't see.
+  const loads = (css) => /@import|\\|url\(\s*(?!["']?#)/i.test(css);
+  const styles = [...svg.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map((m) => unescape(m[1]));
+  if (styles.some(loads)) problem = 'a style that loads something';
+  const rest = svg.replace(SVG_TAG, (_all, tag, attrs) => {
+    if (!SVG_TAGS.has(tag)) problem ??= `a <${tag}>`;
+    for (const [, name, quoted] of attrs.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)) {
+      const value = unescape(quoted.slice(1, -1));
+      const link = /^(?:xlink:)?href$/i.test(name) || /^src$/i.test(name);
+      if (/^on/i.test(name)) problem ??= `an ${name} handler`;
+      else if (link && !value.startsWith('#') && !(tag === 'a' && /^https?:\/\//.test(value))) problem ??= 'an outside reference';
+      else if (/url\(/i.test(value) && loads(value)) problem ??= 'a style that loads something';
+    }
+    return '';
+  });
+  return problem ?? (rest.includes('<') ? 'markup that can\'t be read' : null);
+}
 
 // The page with every mermaid block already drawn, for somewhere that runs a page's own
 // scripts but loads none, as GitHub's pull request artifacts do (seen 2026-12-25: the
@@ -161,15 +207,17 @@ const UNSAFE_SVG = /<script\b|@import|\son\w+\s*=|\b(?:src|href)\s*=\s*["']?\s*(
 // The panel stays light in dark mode. A drawing has one set of colors, and restyling it
 // from here would mean a rule for every part of every diagram type.
 export function drawMermaid(page, render) {
-  const span = inlinedSpan(page);
-  const html = span ? page.slice(0, span[0]) + page.slice(span[1]) : page;
+  const html = withoutRuntime(page);
   let n = 0;
   // Comments and scripts are matched first, so a block named inside one is skipped.
   const out = html.replace(new RegExp(`${NOT_CONTENT.source}|${MERMAID_BLOCK.source}`, 'g'), (all, _quote, source) => {
     if (source === undefined) return all;
     n += 1;
-    const svg = render(textOf(source), `diagram-${n}`);
-    if (UNSAFE_SVG.test(svg)) throw new Error(`diagram ${n} was drawn with a script or an outside link in it, so it can't go into the page`);
+    let text;
+    try { text = sourceOf(source); } catch (e) { throw new Error(`can't draw diagram ${n}: ${e.message}`); }
+    const svg = render(text, `diagram-${n}`);
+    const problem = unsafeSvg(svg);
+    if (problem) throw new Error(`diagram ${n} was drawn with ${problem} in it, so it can't go into the page`);
     return `<div class="drawn">${svg}</div>`;
   });
   if (n === 0) return html;
@@ -179,14 +227,14 @@ export function drawMermaid(page, render) {
 }
 
 // Draws through check-mermaid-artifact, which holds the mermaid-cli pin and finds Chrome.
-const svgRenderer = (dir) => (source, id) => {
+export const svgRenderer = (dir) => (source, id) => {
   const script = join(exportDir(), 'scripts', 'mermaid-export.py');
   if (!existsSync(script)) throw new Error('drawing the diagrams needs the check-mermaid-artifact skill installed beside this one');
   const src = join(dir, `${id}.mmd`);
   writeFileSync(src, source);
   const r = spawnSync('python3', [script, src, '--format', 'svg', '--out', dir], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`couldn't draw the diagrams: ${(r.stderr || r.error?.message || '').trim()}`);
-  return readFileSync(join(dir, `${id}.svg`), 'utf8').replace(/^<\?xml[^>]*\?>\s*/, '');
+  return readFileSync(join(dir, `${id}.svg`), 'utf8');
 };
 
 export async function loadMermaid() {
@@ -202,7 +250,8 @@ const isPublic = (r) => String(r.visibility).toLowerCase() === 'public';
 const isSecurity = (label) => /security/i.test(label);
 
 // facts: {repos: [{visibility}], checked: [slug] (the repos gh was asked about), uncommitted, unpushed, isDraft, labels, unattended,
-// pagesRepoExists}. `repos` is the base repo, plus the head repo for a fork PR.
+// pagesRepoExists}, and for artifactDecision {target, prFound, ownPr (the signed-in user
+// opened it), hasArtifactExtension}. `head` is the sha the target is at now. `repos` is the base repo, plus the head repo for a fork PR.
 // `labels` null/undefined means the lookup failed (a non-PR target has none, and
 // gatherFacts gives it []).
 //
@@ -250,14 +299,16 @@ export function artifactDecision(facts) {
   if (facts.foreignHost) return local(`The PR is on ${facts.foreignHost}, and pages are only attached on github.com.`);
   if (!facts.prFound) return local("gh couldn't see the PR. Check `gh auth status`, then try again.");
   if (facts.unattended) return local('An unattended run never attaches a page to a PR.');
-  if (!facts.hasArtifacts) return local('Attaching needs a GitHub preview extension: `gh extension install github/gh-pr-artifact`.');
+  if (!facts.hasArtifactExtension) return local('Attaching needs a GitHub preview extension: `gh extension install github/gh-pr-artifact`.');
   const warn = [];
   if (!facts.ownPr) warn.push("the PR is someone else's");
-  const everyoneCanRead = facts.repos.some((r) => r.visibility == null || isPublic(r));
-  if (everyoneCanRead && (!Array.isArray(facts.labels) || facts.labels.some(isSecurity))) {
-    warn.push('the PR has a security label, or its labels could not be read, and the repo may be public');
+  const isKnownPublic = facts.repos.some(isPublic);
+  if (isKnownPublic || facts.repos.some((r) => r.visibility == null)) {
+    warn.push(`the repo ${isKnownPublic ? 'is' : 'may be'} public, so anyone could read the page, including anything it took from tickets, plans or review notes`);
+    if (!Array.isArray(facts.labels)) warn.push("the PR's labels couldn't be checked, so it may carry a security label");
+    else if (facts.labels.some(isSecurity)) warn.push('the PR has a security label');
   }
-  return warn.length ? { action: 'ask', warning: `Before attaching: ${warn.join(', and ')}.` } : { action: 'ask' };
+  return warn.length ? { action: 'ask', warning: `Before attaching: ${warn.join('; ')}.` } : { action: 'ask' };
 }
 
 // Spawns a real binary. `gh` and `git` share this shape so tests inject stubs for both.
@@ -270,6 +321,8 @@ const parseJson = (res) => {
   if (res.code !== 0) return null;
   try { return JSON.parse(res.stdout); } catch { return null; }
 };
+
+const hostOf = (url) => { try { return new URL(url).host; } catch { return null; } };
 
 // The owner/name a github.com PR URL belongs to, or null.
 const slugOf = (url) => /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(url ?? '')?.[1] ?? null;
@@ -293,18 +346,19 @@ async function remoteFor(git, slug) {
 }
 
 export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('git'), pagesRepo } = {}) {
-  if (target.host && target.host !== 'github.com') {
-    // Ask nothing: every gh call would go to the default host, not this one.
-    return { target, repos: [], checked: [], foreignHost: target.host, uncommitted: false, unpushed: false, isDraft: false, labels: [], pagesRepoExists: false };
-  }
+  const foreign = (host) => ({ target, repos: [], checked: [], foreignHost: host, uncommitted: false, unpushed: false, isDraft: false, labels: [], pagesRepoExists: false });
+  // Ask nothing: every gh call would go to the default host, not this one.
+  if (target.host && target.host !== 'github.com') return foreign(target.host);
   const visibilityOf = async (slug) => {
     const v = parseJson(await gh(['repo', 'view', ...(slug ? [slug] : []), '--json', 'visibility']));
     return typeof v?.visibility === 'string' ? v.visibility : null;
   };
 
   let repos, isDraft = false, labels = [], sha = null, prFound = false, ghSlug = null, checked = [];
-  let ownPr = false, hasArtifacts = false, login = null;
-  const viewer = async () => (login ??= (await gh(['api', 'user', '--jq', '.login'])).stdout.trim());
+  let ownPr = false, hasArtifactExtension = false;
+  // The signed-in user's login, asked for at most once; '' when gh can't say.
+  let viewerLogin = null;
+  const viewer = async () => (viewerLogin ??= (await gh(['api', 'user', '--jq', '.login'])).stdout.trim());
   if (target.kind === 'pr') {
     // A PR URL names its repo; without --repo gh would look in the current directory's.
     const repoFlag = target.repo ? ['--repo', target.repo] : [];
@@ -314,12 +368,15 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
       repos = [{ visibility: null }];
       labels = null;
     } else {
+      // A bare number is looked up on the current clone's host, which only the URL gives.
+      const host = hostOf(pr.url);
+      if (host && host !== 'github.com') return foreign(host);
       prFound = true;
       isDraft = Boolean(pr.isDraft);
       labels = Array.isArray(pr.labels) ? pr.labels.map((l) => l.name) : null;
       sha = pr.headRefOid || null;
       ownPr = Boolean(pr.author?.login) && pr.author.login === await viewer();
-      hasArtifacts = /\bgithub\/gh-pr-artifact\b/.test((await gh(['extension', 'list'])).stdout);
+      hasArtifactExtension = /(^|\t)github\/gh-pr-artifact(\t|$)/m.test((await gh(['extension', 'list'])).stdout);
       // A fork PR publishes the contents of both repos, so both must be public.
       // gh has no field for the base repo, but a PR's URL always names it.
       const slugs = [slugOf(pr.url), ...(pr.isCrossRepository ? [pr.headRepository?.nameWithOwner || null] : [])];
@@ -359,11 +416,12 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
 
   let pagesRepoExists = false;
   if (!pagesRepo) {
-    if (await viewer()) pagesRepo = `${login}/explainers`;
+    const login = await viewer();
+    if (login) pagesRepo = `${login}/explainers`;
   }
   if (pagesRepo) pagesRepoExists = (await gh(['repo', 'view', pagesRepo])).code === 0;
 
-  return { target, repos, checked, uncommitted, unpushed, isDraft, labels, pagesRepoExists, prFound, ownPr, hasArtifacts, head: sha };
+  return { target, repos, checked, uncommitted, unpushed, isDraft, labels, pagesRepoExists, prFound, ownPr, hasArtifactExtension, head: sha };
 }
 
 // ---- Pages repo: config, push, PR comment ---------------------------------
@@ -490,6 +548,21 @@ function commitAndPush({ git }, message) {
 // Which args are values of a --flag rather than positionals.
 const positional = (args, valueFlags) => args.filter((a, i) => !a.startsWith('--') && !valueFlags.includes(args[i - 1]));
 
+// Its own process: check-page.mjs imports this file, so importing it back from here would
+// wait on itself.
+const checkPage = (page) => spawnSync(process.execPath, [join(HERE, 'check-page.mjs'), page], { encoding: 'utf8' });
+
+// 0 when the page passes check-page. Otherwise says why, and gives the exit code to stop
+// with. Every way out of here runs it, so a caller that skipped the check still can't
+// show or send a bad page.
+function requireCheckedPage(page, command, notDone) {
+  const c = checkPage(page);
+  if (c.status === 0) return 0;
+  process.stderr.write(c.stdout + c.stderr);
+  if (c.status === 1) console.error(`${notDone}: ${page} fails check-page. Fix the problems above, then run share.mjs ${command} again.`);
+  return c.status ?? 1;
+}
+
 async function publish(args, gh = spawner('gh')) {
   const valueFlags = ['--owner', '--repo', '--key', '--pr', '--target'];
   const unattended = args.includes('--unattended');
@@ -501,15 +574,8 @@ async function publish(args, gh = spawner('gh')) {
   }
   segment('owner', owner); segment('repo', repo); segment('key', key);
 
-  // Defense in depth: this re-checks what the overlay already did, so a caller
-  // that skipped a step still can't push a bad or unsafe page. Same as `local`:
-  // check-page runs as its own process.
-  const c = spawnSync(process.execPath, [join(HERE, 'check-page.mjs'), page], { encoding: 'utf8' });
-  if (c.status !== 0) {
-    process.stderr.write(c.stdout + c.stderr);
-    if (c.status === 1) console.error(`not published: ${page} fails check-page. Fix the problems above, then run share.mjs publish again.`);
-    return c.status ?? 1;
-  }
+  const failed = requireCheckedPage(page, 'publish', 'not published');
+  if (failed) return failed;
 
   const pagesRepo = await resolvePagesRepo(gh);
   if (!pagesRepo) { console.error("publish: can't tell which Pages repo to use: set explain-diff.pages_repo in the config, or sign in with `gh auth login`."); return 1; }
@@ -570,23 +636,23 @@ async function attach(args, gh = spawner('gh')) {
   const [page, ...extra] = positional(args, ['--owner', '--repo', '--key', '--pr', '--head']);
   const [owner, repo, key, pr, head] = ['owner', 'repo', 'key', 'pr', 'head'].map((n) => flag(args, n));
   if (!page || extra.length || !owner || !repo || !key || !/^\d+$/.test(pr ?? '') || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head ?? '')) {
-    console.error('usage: share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head <full sha> [--unattended]');
+    console.error('usage: share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head <full sha> [--accept-warning] [--unattended]');
     return 2;
   }
   segment('owner', owner); segment('repo', repo); segment('key', key);
   const slug = `${owner}/${repo}`;
-  const checkPage = (file) => spawnSync(process.execPath, [join(HERE, 'check-page.mjs'), file], { encoding: 'utf8' });
   const refuse = (reason) => { console.log(`local ${page}: ${reason}`); return 0; };
 
-  const c = checkPage(page);
-  if (c.status !== 0) {
-    process.stderr.write(c.stdout + c.stderr);
-    console.error(`not attached: ${page} fails check-page. Fix the problems above, then run share.mjs artifact again.`);
-    return c.status ?? 1;
-  }
-  const facts = await gatherFacts({ kind: 'pr', number: pr, repo: slug }, { gh, pagesRepo: readConfig().pagesRepo ?? undefined });
+  const failed = requireCheckedPage(page, 'artifact', 'not attached');
+  if (failed) return failed;
+  const facts = await gatherFacts({ kind: 'pr', number: pr, repo: slug }, { gh });
   const decision = artifactDecision({ ...facts, unattended: args.includes('--unattended') });
   if (decision.action === 'local') return refuse(decision.reason);
+  // The gates vouch for the repo in the PR's own URL, so that must be the one named here.
+  if (!facts.checked.some((c) => c.toLowerCase() === slug.toLowerCase())) return refuse(`the gates checked ${facts.checked.join(', ') || 'no repo'}, not ${slug}.`);
+  // Worked out again here, since a label or the repo's visibility may have changed since
+  // `decide`, or nobody ran it.
+  if (decision.warning && !args.includes('--accept-warning')) return refuse(`${decision.warning} Show the user this, and pass --accept-warning only if they still say yes.`);
   // GitHub shows an artifact as describing its commit, so a page about an older one
   // would pass for a description of what's there now.
   if (facts.head !== head) return refuse(`the page explains ${short(head)}, but the PR is now at ${short(facts.head)}. Explain it again first.`);
@@ -594,7 +660,14 @@ async function attach(args, gh = spawner('gh')) {
   const dir = mkdtempSync(join(tmpdir(), 'explain-diff-artifact-'));
   try {
     const drawn = join(dir, 'page.html');
-    try { writeFileSync(drawn, drawMermaid(readFileSync(page, 'utf8'), svgRenderer(dir))); } catch (e) { return refuse(e.message); }
+    const html = readFileSync(page, 'utf8');
+    let copy;
+    try {
+      copy = drawMermaid(html, svgRenderer(dir));
+    } catch (e) {
+      return refuse(e.message);
+    }
+    writeFileSync(drawn, copy);
     const again = checkPage(drawn);
     if (again.status !== 0) { process.stderr.write(again.stdout + again.stderr); return refuse('the copy with its diagrams drawn fails check-page.'); }
     const r = await gh(['pr-artifact', 'publish', pr, '-R', slug, `${drawn}#${key}`, '--commit', head]);
@@ -706,16 +779,8 @@ async function main(argv) {
   if (cmd === 'local') {
     const page = args.find((a) => !a.startsWith('--'));
     if (!page) { console.error('usage: share.mjs local <page.html> [--no-open]'); return 2; }
-    // Check before opening, so a page that fails check-page never reaches a
-    // reader even when the caller skipped the check. Run as its own process:
-    // check-page.mjs imports this file, so importing it back from here would
-    // wait on itself.
-    const c = spawnSync(process.execPath, [join(HERE, 'check-page.mjs'), page], { encoding: 'utf8' });
-    if (c.status !== 0) {
-      process.stderr.write(c.stdout + c.stderr);
-      if (c.status === 1) console.error(`not opened: ${page} fails check-page. Fix the problems above, then run share.mjs local again.`);
-      return c.status ?? 1;
-    }
+    const failed = requireCheckedPage(page, 'local', 'not opened');
+    if (failed) return failed;
     const ctl = join(browseDir(), 'browse-ctl.mjs');
     if (!existsSync(ctl)) { console.log(`page: ${page}`); return 0; }
     const r = spawnSync(process.execPath, [ctl, 'ensure', page, ...(args.includes('--no-open') ? [] : ['--open'])], { stdio: 'inherit' });

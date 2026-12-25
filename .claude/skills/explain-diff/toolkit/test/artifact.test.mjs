@@ -45,15 +45,52 @@ describe("drawMermaid", () => {
     assert.deepEqual(seen.map(([s]) => s), ["A"]);
     assert.ok(out.includes(inert));
   });
+  test("reads a block as a browser does: no first newline, no comments, common entities", () => {
+    const { seen } = draw(page('<pre class="mermaid">\n---\ntitle: T\n---\nA<!-- c -->B: x &rarr; y</pre>'));
+    assert.equal(seen[0][0], "---\ntitle: T\n---\nAB: x \u2192 y");
+  });
+  test("an entity it can't read is named, not passed on for mermaid to misparse", () => {
+    for (const name of ["bogus", "constructor"]) {
+      assert.throws(() => draw(page(`<pre class="mermaid">A &${name}; B</pre>`)), new RegExp(`&${name};`));
+    }
+  });
   test("a page with no diagrams comes back unchanged, and nothing is rendered", () => {
     const { out, seen } = draw("<body><p>x</p></body>");
     assert.equal(out, "<body><p>x</p></body>");
     assert.deepEqual(seen, []);
   });
-  test("refuses a drawing that carries a script or loads something", () => {
-    for (const bad of ["<svg><script>1</script></svg>", "<svg><style>@import url(x);</style></svg>", '<svg><image href="https://x.example/a.png"/></svg>', '<svg><g onclick="x()"/></svg>']) {
-      assert.throws(() => drawMermaid(page('<pre class="mermaid">A</pre>'), () => bad), /diagram 1/, bad);
+  const place = (svg) => drawMermaid(page('<pre class="mermaid">A</pre>'), () => svg);
+  for (const [what, bad] of Object.entries({
+    script: "<svg><script>1</script></svg>",
+    "an HTML form": '<svg><foreignObject><form action="https://x.example/"><input name="pw"/></form></foreignObject></svg>',
+    "an image": '<svg><image href="https://x.example/a.png"/></svg>',
+    "an animation, which can rewrite a link": '<svg><a href="#m"><set attributeName="href" to="javascript:x()"/></a></svg>',
+    "a handler": '<svg><g onclick="x()"/></svg>',
+    "a handler after a slash": "<svg/onload=x()></svg>",
+    "a handler with no space before it": '<svg id="a"onclick="x()"></svg>',
+    "a javascript: link": '<svg><a href="javascript:x()">t</a></svg>',
+    "a javascript: link split by an entity": '<svg><a xlink:href="java&#10;script:x()">t</a></svg>',
+    "a data: link": '<svg><a href="data:text/html,x">t</a></svg>',
+    "a protocol-relative link": '<svg><a href="//x.example/">t</a></svg>',
+    "an outside reference on something that isn't a link": '<svg><use href="https://x.example/a.svg#b"/></svg>',
+    "an import": "<svg><style>@import 'x.css';</style></svg>",
+    "an import spelled with an entity": "<svg><style>&#64;import 'x.css';</style></svg>",
+    "an outside url() in a style": "<svg><style>.a{fill:url(https://x.example/a)}</style></svg>",
+    "an outside url() in an attribute": '<svg><g style="fill: url( \'//x.example/a\')"/></svg>',
+    "an escaped url() in a style": "<svg><style>.a{fill:\\75rl(https://x.example/a)}</style></svg>",
+    "an unclosed tag": "<svg><g <b></svg>",
+  })) {
+    test(`refuses a drawing with ${what}`, () => assert.throws(() => place(bad), /diagram 1/));
+  }
+  test("label text that reads like code is only text", () => {
+    for (const label of ["retry once = true", "onClick = submit", "src=//x url(https://x) @import", "&lt;script&gt; javascript:x"]) {
+      const svg = `<svg aria-label="only = 3"><text>${label}</text></svg>`;
+      assert.ok(place(svg).includes(svg), label);
     }
+  });
+  test("links to a web page, and references inside the drawing, are fine", () => {
+    const svg = '<svg><style>#a .m{fill:url(#g);}</style><a xlink:href="https://github.com/acme/app"><path marker-end="url(#arrow)"/></a><use href="#g"/></svg>';
+    assert.ok(place(svg).includes(svg));
   });
   test("a drawing's own $ signs survive", () => {
     assert.ok(drawMermaid(page('<pre class="mermaid">A</pre>'), () => "<svg>$& $1 $$</svg>").includes("<svg>$& $1 $$</svg>"));
@@ -61,7 +98,7 @@ describe("drawMermaid", () => {
 });
 
 describe("artifactDecision", () => {
-  const ok = { target: { kind: "pr", number: "7" }, repos: [{ visibility: "PRIVATE" }], prFound: true, ownPr: true, labels: [], hasArtifacts: true, unattended: false };
+  const ok = { target: { kind: "pr", number: "7" }, repos: [{ visibility: "PRIVATE" }], prFound: true, ownPr: true, labels: [], hasArtifactExtension: true, unattended: false };
   test("a private repo's PR can carry the page: only people who can see the PR see it", () => {
     assert.deepEqual(artifactDecision(ok), { action: "ask" });
   });
@@ -72,7 +109,7 @@ describe("artifactDecision", () => {
     for (const [over, reason] of [
       [{ foreignHost: "ghe.corp.example" }, /ghe\.corp\.example/],
       [{ prFound: false }, /couldn't see the PR/],
-      [{ hasArtifacts: false }, /gh extension install github\/gh-pr-artifact/],
+      [{ hasArtifactExtension: false }, /gh extension install github\/gh-pr-artifact/],
       [{ unattended: true }, /unattended/],
     ]) {
       const d = artifactDecision({ ...ok, ...over });
@@ -83,10 +120,17 @@ describe("artifactDecision", () => {
   test("someone else's PR is asked about with a warning", () => {
     assert.match(artifactDecision({ ...ok, ownPr: false }).warning, /someone else's/);
   });
-  test("a security label warns on a public repo, where anyone can read the artifact", () => {
-    const labels = ["security"];
-    assert.match(artifactDecision({ ...ok, labels, repos: [{ visibility: "PUBLIC" }] }).warning, /security label/);
-    assert.equal(artifactDecision({ ...ok, labels }).warning, undefined);
+  test("a public repo's PR always warns that anyone can read the page", () => {
+    assert.match(artifactDecision({ ...ok, repos: [{ visibility: "PUBLIC" }] }).warning, /repo is public.*anyone/);
+    assert.match(artifactDecision({ ...ok, repos: [{ visibility: null }] }).warning, /may be public.*anyone/);
+    assert.match(artifactDecision({ ...ok, repos: [{ visibility: "PRIVATE" }, { visibility: "PUBLIC" }] }).warning, /anyone/);
+  });
+  test("a security label, or labels that can't be read, warn where anyone may read the page", () => {
+    for (const visibility of ["PUBLIC", null]) {
+      assert.match(artifactDecision({ ...ok, labels: ["security"], repos: [{ visibility }] }).warning, /has a security label/);
+      assert.match(artifactDecision({ ...ok, labels: null, repos: [{ visibility }] }).warning, /labels couldn't be checked/);
+    }
+    assert.equal(artifactDecision({ ...ok, labels: ["security"] }).warning, undefined);
   });
 });
 
@@ -95,17 +139,18 @@ const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
 const a = process.argv.slice(2), e = process.env;
 appendFileSync(e.FAKE_LOG, JSON.stringify(a) + "\\n");
 const has = (...w) => w.every((x, i) => a[i] === x);
-if (has("api", "user")) process.stdout.write("octo\\n");
-else if (has("extension", "list")) process.stdout.write(e.FAKE_NO_EXT ? "gh other\\tx/gh-other\\tv1\\n" : "gh pr-artifact\\tgithub/gh-pr-artifact\\tv0.5.1\\n");
+if (e.FAKE_CWD_ONLY && has("pr", "diff")) process.stdout.write("diff --git a/x b/x\\n");
+else if (has("api", "user")) process.stdout.write("octo\\n");
+else if (has("extension", "list")) process.stdout.write(e.FAKE_NO_EXT ? "gh other\\tx/gh-other\\tv1\\n" : "gh pr-artifact\\t" + (e.FAKE_EXT || "github/gh-pr-artifact") + "\\tv0.5.1\\n");
 else if (has("pr", "view")) {
   if (a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exit(1);
-  process.stdout.write(JSON.stringify({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: e.FAKE_AUTHOR || "octo" }, headRepository: { nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: [], headRefOid: e.FAKE_HEAD || "${HEAD}" }));
-} else if (has("repo", "view")) process.stdout.write(JSON.stringify({ visibility: "PRIVATE" }));
+  process.stdout.write(JSON.stringify({ url: (e.FAKE_URL || "https://github.com/acme/app/pull/") + a[2], author: { login: e.FAKE_AUTHOR || "octo" }, headRepository: { nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: [], headRefOid: e.FAKE_HEAD || "${HEAD}" }));
+} else if (has("repo", "view")) process.stdout.write(JSON.stringify({ visibility: e.FAKE_VISIBILITY || "PRIVATE" }));
 else if (has("pr-artifact", "publish")) {
   if (e.FAKE_PUBLISH_FAIL) { process.stderr.write("HTTP 403: not enabled for you\\n"); process.exit(1); }
   const file = a.find((x) => x.includes(".html#"));
   writeFileSync(e.FAKE_SENT, readFileSync(file.slice(0, file.lastIndexOf("#"))));
-  process.stdout.write("created\\t3\\t" + file.slice(file.lastIndexOf("#") + 1) + "\\tpage.html\\t\\n");
+  process.stdout.write((e.FAKE_STATUS ?? "created\\t3") + "\\t" + file.slice(file.lastIndexOf("#") + 1) + "\\tpage.html\\t\\n");
 } else process.exit(1);
 `;
 const FAKE_EXPORT = `import os, sys
@@ -116,7 +161,7 @@ if os.environ.get("FAKE_DRAW_FAIL"):
 assert a[a.index("--format") + 1] == "svg"
 stem = os.path.splitext(os.path.basename(src))[0]
 with open(os.path.join(out, stem + ".svg"), "w") as f:
-    f.write('<svg id="%s"><text>drawn</text></svg>' % stem)
+    f.write(os.environ.get("FAKE_SVG") or '<svg id="%s"><text>drawn</text></svg>' % stem)
 `;
 
 describe("CLI artifact", () => {
@@ -166,6 +211,64 @@ describe("CLI artifact", () => {
     assert.match(r.stdout, /^local .*gh extension install/);
     assert.deepEqual(t.published(), []);
   });
+  test("an extension that only looks like it isn't used", () => {
+    const t = setup();
+    assert.match(t.run({ FAKE_EXT: "not-github/gh-pr-artifact" }).stdout, /^local .*gh extension install/);
+    assert.deepEqual(t.published(), []);
+  });
+  test("a second publish under the same key is a new version, not a failure", () => {
+    const r = setup().run({ FAKE_STATUS: "updated\t3" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^attached .*\/artifacts\/3$/m);
+  });
+  test("an answer it doesn't recognise is a failure, even with exit 0", () => {
+    const r = setup().run({ FAKE_STATUS: "queued" });
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+  });
+  test("a warning stops the attach until the caller says it was accepted", () => {
+    const t = setup();
+    const r = t.run({ FAKE_VISIBILITY: "PUBLIC" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*anyone.*--accept-warning/);
+    assert.deepEqual(t.published(), []);
+    const page = ["artifact", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--pr", "7", "--head", HEAD];
+    assert.match(t.run({ FAKE_VISIBILITY: "PUBLIC" }, [...page, "--accept-warning"]).stdout, /^attached /);
+  });
+  test("an unattended run never attaches, whatever was accepted", () => {
+    const t = setup();
+    const page = ["artifact", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--pr", "7", "--head", HEAD];
+    assert.match(t.run({}, [...page, "--unattended", "--accept-warning"]).stdout, /^local .*unattended/);
+    assert.deepEqual(t.published(), []);
+    const d = JSON.parse(t.run({}, ["decide", "https://github.com/acme/app/pull/7", "--unattended"]).stdout);
+    assert.equal(d.artifact.action, "local");
+  });
+  test("a PR on another host is refused even when only its number was given", () => {
+    const t = setup();
+    const env = { FAKE_URL: "https://ghe.corp.example/acme/app/pull/" };
+    const d = JSON.parse(t.run(env, ["decide", "7"]).stdout);
+    assert.match(d.reason, /ghe\.corp\.example/);
+    assert.match(d.artifact.reason, /ghe\.corp\.example/);
+    assert.match(t.run(env).stdout, /^local .*ghe\.corp\.example/);
+    assert.deepEqual(t.published(), []);
+  });
+  test("a PR that turns out to be another repo's is refused", () => {
+    const t = setup();
+    assert.match(t.run({ FAKE_URL: "https://github.com/acme/other/pull/" }).stdout, /^local .*acme\/other.*acme\/app/);
+    assert.deepEqual(t.published(), []);
+  });
+  test("a drawn copy that fails check-page is never sent", () => {
+    const t = setup();
+    const r = t.run({ FAKE_SVG: `<svg><text>${"AKIA" + "ABCDEFGHIJKLMNOP"}</text></svg>` });
+    assert.match(r.stdout, /^local .*fails check-page/);
+    assert.deepEqual(t.published(), []);
+  });
+  test("a page that can't be read isn't reported as failing the check", () => {
+    const t = setup();
+    const r = t.run({}, ["artifact", join(dirname(t.page), "gone.html"), "--owner", "acme", "--repo", "app", "--key", "k", "--pr", "7", "--head", HEAD]);
+    assert.equal(r.status, 2);
+    assert.doesNotMatch(r.stderr, /Fix the problems/);
+  });
   test("diagrams that can't be drawn keep the page local, with the reason", () => {
     const t = setup();
     const r = t.run({ FAKE_DRAW_FAIL: "1" });
@@ -204,8 +307,10 @@ describe("CLI artifact", () => {
   });
   test("collect.sh prints the full head sha the artifact is tied to", () => {
     const t = setup();
-    const r = spawnSync("bash", [join(HERE, "../scripts/collect.sh"), "7"], { encoding: "utf8", cwd: HERE, env: { ...process.env, PATH: `${dirname(t.page)}/bin:${process.env.PATH}`, FAKE_LOG: join(dirname(t.page), "log") } });
-    const [view] = readFileSync(join(dirname(t.page), "log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    assert.ok(view[view.indexOf("--json") + 1].split(",").includes("headRefOid"), r.stderr);
+    const root = dirname(t.page), work = join(root, "work");
+    mkdirSync(work);
+    spawnSync("git", ["init", "-q", work]);
+    const r = spawnSync("bash", [join(HERE, "../scripts/collect.sh"), "7"], { encoding: "utf8", cwd: work, env: { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, FAKE_LOG: join(root, "log"), FAKE_CWD_ONLY: "1" } });
+    assert.ok(r.stdout.includes(HEAD), r.stdout + r.stderr);
   });
 });

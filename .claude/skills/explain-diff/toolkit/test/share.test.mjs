@@ -466,6 +466,18 @@ describe("gatherFacts", () => {
     const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git });
     assert.deepEqual(f.repos.map((r) => r.visibility), [null]);
   });
+  test("a PR whose URL can't be read vouches for no repo, least of all the current one", async () => {
+    const gh = stub([["pr view 5", { stdout: pr({ url: "nonsense" }) }], ["repo view", vis("PUBLIC")], ["api user", { stdout: "me" }]]);
+    const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git: stub([]) });
+    assert.deepEqual(f.repos, [{ visibility: null }]);
+    assert.ok(!gh.calls.some((c) => c.startsWith("repo view --json")), gh.calls.join("|"));
+    assert.equal(publishDecision({ ...f, unattended: false }).action, "local");
+  });
+  test("a fork PR whose fork is gone has one side it can't vouch for", async () => {
+    const gh = stub([["pr view 5", { stdout: pr({ isCrossRepository: true, headRepository: null }) }], ...base()]);
+    const f = await gatherFacts({ kind: "pr", number: 5 }, { gh, git: stub([]) });
+    assert.deepEqual(f.repos.map((r) => r.visibility), ["PUBLIC", null]);
+  });
   test("a PR is never unpushed once gh finds it, and git isn't asked", async () => {
     const gh = stub([["pr view 5", { stdout: pr() }], ...base()]);
     const git = stub([["branch -r --contains", { stdout: "" }]]);
