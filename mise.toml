@@ -15,8 +15,8 @@ description = "Install the pinned Gemini CLI from npm; `mise run test` uses its 
 run = "npm install -g @google/gemini-cli@0.74.1"
 
 [tasks."install:extensions"]
-description = "Install the Gemini CLI ralph extension, and Gemini CLI first if it's missing"
-run = "command -v gemini >/dev/null || mise run install:gemini-cli; gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent"
+description = "Install the Gemini CLI ralph extension, and the pinned Gemini CLI first if there isn't one `mise run test` can use"
+run = "{ command -v gemini && node scripts/validate_skills.test.cjs --has-validator; } >/dev/null 2>&1 || mise run install:gemini-cli; gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent"
 
 # TODO(LAR-370): a tracked hooksPath runs whatever hooks the checked-out branch
 # carries; decide the trust model before accepting outside contributors.

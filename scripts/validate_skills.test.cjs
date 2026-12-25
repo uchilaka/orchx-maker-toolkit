@@ -36,6 +36,21 @@ if (!VALIDATOR_PATH) {
   process.exit(1);
 }
 
+// install:extensions asks this before deciding whether to install the pinned CLI.
+if (process.argv.includes('--has-validator')) process.exit(0);
+
+// Gemini CLI updates itself to the latest release by default, so an npm install
+// drifts off the version CI uses. Only a warning: the newer validator may be fine.
+const npmPackage = npmRoot && path.join(npmRoot, '@google/gemini-cli/package.json');
+if (VALIDATOR_PATH === candidates[0] && npmPackage && fs.existsSync(npmPackage)) {
+  const { version } = JSON.parse(fs.readFileSync(npmPackage, 'utf8'));
+  const miseToml = fs.readFileSync(path.join(__dirname, '..', 'mise.toml'), 'utf8');
+  const pin = miseToml.match(/npm install -g @google\/gemini-cli@([\w.-]+)/)?.[1];
+  if (version !== pin) {
+    console.warn(`⚠️  gemini-cli ${version} is installed, but CI validates with ${pin}. To match it, run \`mise run install:gemini-cli\`; to keep it there, set general.enableAutoUpdate to false in ~/.gemini/settings.json.`);
+  }
+}
+
 console.log('🔍 Starting Skill Validation Suite...\n');
 
 const skills = SKILLS_DIRS.flatMap(skillsDir => {
