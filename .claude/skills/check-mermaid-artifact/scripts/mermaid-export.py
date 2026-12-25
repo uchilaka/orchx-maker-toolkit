@@ -24,8 +24,9 @@ platform-specific converter (macOS `sips`) for a worse image. The background is 
 white so dark text stays readable in a destination's dark mode.
 
 --format svg is for inlining into an HTML page that can't load mermaid itself, such as a
-GitHub pull request artifact. The page owns the colors, so the background is transparent,
-and each SVG's id comes from its file name, so several can share a page.
+GitHub pull request artifact. The background is transparent; the line and text colors are
+fixed, for a light panel. Labels are SVG text, never HTML, so one can't carry a form or an
+image into the page. Each SVG's id comes from its file name, so several can share a page.
 """
 
 import argparse
@@ -50,7 +51,17 @@ CHROME_NAMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-b
 TIMEOUT = 180
 # Label boxes are sized with the font measured here, and an inlined SVG is drawn with
 # whatever the reader has, so SVG uses one that's everywhere rather than mermaid's own.
-SVG_CONFIG = {"theme": "neutral", "fontFamily": "Arial, Helvetica, sans-serif"}
+# The neutral theme's grays suit a page whose own colors aren't known here.
+# `secure` lists the settings a diagram's own %%{init}%% can't change: mermaid's defaults,
+# plus the two that would turn HTML labels back on.
+SVG_CONFIG = {
+    "theme": "neutral",
+    "fontFamily": "Arial, Helvetica, sans-serif",
+    "htmlLabels": False,
+    "flowchart": {"htmlLabels": False},
+    "secure": ["secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering",
+               "maxEdges", "htmlLabels", "flowchart"],
+}
 
 
 class ExportError(Exception):
@@ -75,9 +86,12 @@ def find_chrome():
 
 
 def svg_id_for(name):
-    """The SVG's id: mermaid scopes its styles with it, so it must be a valid CSS name."""
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", os.path.splitext(name)[0])
-    return slug if re.match(r"[A-Za-z]", slug) else f"d-{slug}"
+    """The SVG's id: mermaid scopes its styles with it, so it must be a valid CSS name.
+
+    The prefix is needed too: mermaid's sanitizer drops an id such as "title" that names a
+    document property, and every style with it.
+    """
+    return "mermaid-" + re.sub(r"[^A-Za-z0-9_-]+", "-", os.path.splitext(name)[0])
 
 
 def render(source, dest, workdir, svg_id=None):
@@ -89,10 +103,10 @@ def render(source, dest, workdir, svg_id=None):
     with open(mmd, "w") as f:
         f.write(source)
     if svg_id:
-        theme = os.path.join(workdir, "mermaid.json")
-        with open(theme, "w") as f:
+        mermaid_config = os.path.join(workdir, "mermaid.json")
+        with open(mermaid_config, "w") as f:
             json.dump(SVG_CONFIG, f)
-        look = ["-b", "transparent", "-c", theme, "--svgId", svg_id]
+        look = ["-b", "transparent", "-c", mermaid_config, "--svgId", svg_id]
     else:
         look = ["-s", "2", "-b", "white"]
     # Install scripts are off: the browser is a local one, so nothing needs a
