@@ -42,7 +42,9 @@ mise run bundle   # Homebrew dependencies from the Brewfile: gitleaks, git-crypt
 mise install      # pinned node/direnv, then the postinstall hook
 ```
 The `postinstall` hook runs two tasks, each of which can be re-run on its own:
-- `mise run install:extensions` installs Gemini CLI if it's missing (`mise run install:gemini-cli`, a pinned version from npm), then the external Gemini CLI extensions this toolkit depends on *(or run `gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent` directly)*.
+- `mise run install:extensions` installs a pinned Gemini CLI from npm (`mise run install:gemini-cli`) unless you already have one that `mise run test` can use, then the external Gemini CLI extensions this toolkit depends on *(or run `gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent` directly)*.
+  - That Gemini CLI belongs to this repo's Node version, so `gemini` may be missing in a project that uses another one. To have it everywhere, also run `mise use -g npm:@google/gemini-cli`.
+  - Gemini CLI updates itself by default. `mise run test` warns when that moves it off the pinned version.
 - `mise run install:hooks` turns on the repo's shared git hooks (see below).
 
 ### Git Hooks
