@@ -201,8 +201,8 @@ const parseJson = (res) => {
   try { return JSON.parse(res.stdout); } catch { return null; }
 };
 
-// gh prints owner and name separately; a repo it can't name has no slug to look up.
-const slugOf = (repo) => (repo?.nameWithOwner) || (repo?.owner?.login && repo?.name ? `${repo.owner.login}/${repo.name}` : null);
+// The owner/name a github.com PR URL belongs to, or null.
+const slugOf = (url) => /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(url ?? '')?.[1] ?? null;
 
 // The ref whose commit the page describes: a range by its tip, a branch by its own
 // name, anything else (a commit, the working tree) at HEAD or the given sha.
@@ -236,7 +236,7 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
   if (target.kind === 'pr') {
     // A PR URL names its repo; without --repo gh would look in the current directory's.
     const repoFlag = target.repo ? ['--repo', target.repo] : [];
-    const pr = parseJson(await gh(['pr', 'view', String(target.number), ...repoFlag, '--json', 'baseRepository,headRepository,isCrossRepository,isDraft,labels,headRefOid']));
+    const pr = parseJson(await gh(['pr', 'view', String(target.number), ...repoFlag, '--json', 'url,headRepository,isCrossRepository,isDraft,labels,headRefOid']));
     if (!pr) {
       // Without the PR we know nothing: unknown visibility and labels both fail closed.
       repos = [{ visibility: null }];
@@ -247,7 +247,8 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
       labels = Array.isArray(pr.labels) ? pr.labels.map((l) => l.name) : null;
       sha = pr.headRefOid || null;
       // A fork PR publishes the contents of both repos, so both must be public.
-      const slugs = [slugOf(pr.baseRepository), ...(pr.isCrossRepository ? [slugOf(pr.headRepository)] : [])];
+      // gh has no field for the base repo, but a PR's URL always names it.
+      const slugs = [slugOf(pr.url), ...(pr.isCrossRepository ? [pr.headRepository?.nameWithOwner || null] : [])];
       checked = slugs.filter(Boolean);
       repos = [];
       for (const slug of slugs) repos.push({ visibility: slug ? await visibilityOf(slug) : null });

@@ -14,6 +14,11 @@ import { build } from "./pages.mjs";
 
 const inlineMermaid = (html) => inline(html, MERMAID);
 
+// Every field `gh pr view --json` accepts (gh 2.106.1). gh fails the whole call on any
+// other name, so the fakes do too: one that answered an invented field hid a real bug.
+const GH_PR_FIELDS = "additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url".split(" ");
+const unknownFields = (args) => (args[args.indexOf("--json") + 1] ?? "").split(",").filter((f) => !GH_PR_FIELDS.includes(f));
+
 const SHARE = join(dirname(fileURLToPath(import.meta.url)), "../scripts/share.mjs");
 const tmp = () => mkdtempSync(join(tmpdir(), "explain-diff-"));
 
@@ -397,15 +402,16 @@ describe("gatherFacts", () => {
     const fn = async (args) => {
       const line = args.join(" ");
       calls.push(line);
+      if (line.startsWith("pr view") && unknownFields(args).length) return { code: 1, stdout: "" };
       for (const [prefix, res] of table) if (line.startsWith(prefix)) return { code: 0, stdout: "", ...res };
       return { code: 1, stdout: "" };
     };
     fn.calls = calls;
     return fn;
   };
-  const repo = (owner, name) => ({ name, owner: { login: owner } });
+  const repo = (owner, name) => ({ name, nameWithOwner: `${owner}/${name}` });
   const pr = (over = {}) => JSON.stringify({
-    baseRepository: repo("acme", "app"), headRepository: repo("acme", "app"),
+    url: "https://github.com/acme/app/pull/5", headRepository: repo("acme", "app"),
     isCrossRepository: false, isDraft: true, labels: [{ name: "Security-Fix" }], headRefOid: "abc123", ...over,
   });
   const vis = (v) => ({ stdout: JSON.stringify({ visibility: v }) });
@@ -605,8 +611,9 @@ appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(a) + "\\n");
 const e = process.env, out = (v) => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); };
 const has = (...w) => w.every((x, i) => a[i] === x);
 if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
+else if (has("pr", "view") && a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
-else if (has("pr", "view")) out({ baseRepository: { owner: { login: "acme" }, name: "app" }, headRepository: { owner: { login: "acme" }, name: "app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "abc1234" });
+else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "abc1234" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
 else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;

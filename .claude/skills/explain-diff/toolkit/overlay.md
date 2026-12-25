@@ -107,7 +107,7 @@ node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" path --owner <owner> --repo
 
 The same change must land at the same path on every run, so take each argument from one fixed source:
 
-- **`<owner>` and `<repo>`:** for a PR target, the PR's base repository: `gh pr view <n> --json baseRepository` gives its owner login and name. For any other target, the repo `gh repo view --json owner,name` resolves in the working directory. If that fails, parse them from the `origin` remote's URL. With no remote at all, use owner `local` and, as repo, the name of the repository's top-level folder (`git rev-parse --show-toplevel`).
+- **`<owner>` and `<repo>`:** for a PR target, the PR's base repository, which its URL names: `gh pr view <n> --json url` gives `https://github.com/<owner>/<repo>/pull/<n>`. For any other target, the repo `gh repo view --json owner,name` resolves in the working directory. If that fails, parse them from the `origin` remote's URL. With no remote at all, use owner `local` and, as repo, the name of the repository's top-level folder (`git rev-parse --show-toplevel`).
 - **`<key>`:** don't write it by hand. Print it with `share.mjs key`, which applies the toolkit's naming rules:
 
   ```bash
