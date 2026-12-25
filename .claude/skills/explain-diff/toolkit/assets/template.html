@@ -175,9 +175,11 @@ figure.diagram pre.mermaid { margin: 0; background: transparent; }
 figure.diagram figcaption { font-size: var(--step--1); color: var(--muted); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
 .pair > * { min-width: 0; }
-.pair .label { font: 500 var(--step--1) var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; }
-.pair .before .label { color: var(--del-fg); }
-.pair .after .label { color: var(--add-fg); }
+/* Child selectors only: mermaid's own text is class="label" too, and this style would
+   overflow the boxes it measured. */
+.pair > * > .label { font: 500 var(--step--1) var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; }
+.pair > .before > .label { color: var(--del-fg); }
+.pair > .after > .label { color: var(--add-fg); }
 
 /* Change cards */
 .changes { display: grid; gap: 1.5rem; }

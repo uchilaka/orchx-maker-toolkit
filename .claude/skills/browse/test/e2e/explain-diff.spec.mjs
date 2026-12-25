@@ -34,3 +34,15 @@ test("an explain-diff page draws its own diagrams, and follows the OS and the th
   expect(await fill()).toBe(lightFill);
   expect(errors).toEqual([]);
 });
+
+// Mermaid puts class="label" on its own text, so a page rule for the Before/After
+// captions must not reach inside a diagram: uppercase text overflows the box mermaid
+// measured for it, and gets cut off.
+test("the Before/After caption style stays out of the diagrams", async ({ page }) => {
+  await page.goto("/explain-diff-page.html");
+  const label = page.locator(".pair pre.mermaid svg .node .label").first();
+  await expect(label).toBeVisible();
+  const style = (l) => l.evaluate((el) => { const c = getComputedStyle(el); return [c.textTransform, c.letterSpacing]; });
+  expect(await style(label)).toEqual(["none", "normal"]);
+  expect((await style(page.locator(".pair .before > .label")))[0]).toBe("uppercase");
+});
