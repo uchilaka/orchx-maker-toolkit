@@ -9,7 +9,6 @@ brew 'goreman'
 brew 'gnupg'
 brew 'git-crypt'
 brew 'gitleaks'
-brew 'gemini-cli'
 brew 'anomalyco/tap/opencode'
 
 # Dev-only casks. Homebrew strips the environment before it evaluates a Brewfile and

@@ -38,11 +38,11 @@ The **OrchX Maker Toolkit** aims to provide a canonical, open-source distributio
 <!-- TODO(LAR-371): `mise run bundle` also fires postinstall, so the ordering rationale below is not quite accurate. -->
 Requires Gemini CLI `>=0.37.0`. Tooling is managed via [mise](https://mise.jdx.dev/) and Homebrew. Run these in order — the second step depends on binaries the first one installs:
 ```bash
-mise run bundle   # Homebrew dependencies from the Brewfile: gemini-cli, gitleaks, git-crypt, … (dev-only casks: see docs/brewfile.md)
+mise run bundle   # Homebrew dependencies from the Brewfile: gitleaks, git-crypt, … (dev-only casks: see docs/brewfile.md)
 mise install      # pinned node/direnv, then the postinstall hook
 ```
 The `postinstall` hook runs two tasks, each of which can be re-run on its own:
-- `mise run install:extensions` installs the external Gemini CLI extensions this toolkit depends on *(or run `gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent` directly)*.
+- `mise run install:extensions` installs Gemini CLI if it's missing (`mise run install:gemini-cli`, a pinned version from npm), then the external Gemini CLI extensions this toolkit depends on *(or run `gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent` directly)*.
 - `mise run install:hooks` turns on the repo's shared git hooks (see below).
 
 ### Git Hooks
