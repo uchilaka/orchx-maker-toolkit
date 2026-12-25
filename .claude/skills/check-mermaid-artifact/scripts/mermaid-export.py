@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Export mermaid diagrams to PNG for destinations that can't render mermaid.
+"""Export mermaid diagrams to PNG (or SVG) for destinations that can't render mermaid.
 
 Usage:
-  mermaid-export.py <file.mmd | file.md> [--out DIR]
+  mermaid-export.py <file.mmd | file.md> [--out DIR] [--format png|svg]
 
 A .mmd file becomes <stem>.png. A markdown file gives one <stem>-diagram-N.png per
 ```mermaid fence, numbered in document order. Output goes beside the source unless
@@ -22,11 +22,16 @@ PNG, not JPEG: every export target accepts PNG, mermaid-cli writes it directly, 
 keeps text and thin lines crisp where JPEG compression blurs them. JPEG would need a
 platform-specific converter (macOS `sips`) for a worse image. The background is forced
 white so dark text stays readable in a destination's dark mode.
+
+--format svg is for inlining into an HTML page that can't load mermaid itself, such as a
+GitHub pull request artifact. The page owns the colors, so the background is transparent,
+and each SVG's id comes from its file name, so several can share a page.
 """
 
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +48,9 @@ CHROME_PATHS = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
 CHROME_NAMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
 # Seconds per diagram. The first run downloads mermaid-cli, so this is generous.
 TIMEOUT = 180
+# Label boxes are sized with the font measured here, and an inlined SVG is drawn with
+# whatever the reader has, so SVG uses one that's everywhere rather than mermaid's own.
+SVG_CONFIG = {"theme": "neutral", "fontFamily": "Arial, Helvetica, sans-serif"}
 
 
 class ExportError(Exception):
@@ -66,13 +74,27 @@ def find_chrome():
     raise ExportError("no Chrome or Chromium found; set MERMAID_CHROME to a browser binary")
 
 
-def render(source, png, workdir):
+def svg_id_for(name):
+    """The SVG's id: mermaid scopes its styles with it, so it must be a valid CSS name."""
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", os.path.splitext(name)[0])
+    return slug if re.match(r"[A-Za-z]", slug) else f"d-{slug}"
+
+
+def render(source, dest, workdir, svg_id=None):
+    """Draw `source` to `dest`: a PNG, or an SVG with that id when `svg_id` is given."""
     config = os.path.join(workdir, "puppeteer.json")
     with open(config, "w") as f:
         json.dump({"executablePath": find_chrome()}, f)
-    mmd = os.path.splitext(png)[0] + ".mmd"
+    mmd = os.path.splitext(dest)[0] + ".mmd"
     with open(mmd, "w") as f:
         f.write(source)
+    if svg_id:
+        theme = os.path.join(workdir, "mermaid.json")
+        with open(theme, "w") as f:
+            json.dump(SVG_CONFIG, f)
+        look = ["-b", "transparent", "-c", theme, "--svgId", svg_id]
+    else:
+        look = ["-s", "2", "-b", "white"]
     # Install scripts are off: the browser is a local one, so nothing needs a
     # postinstall, and an unpinned transitive dependency can't run code at install.
     env = {**os.environ, "PUPPETEER_SKIP_DOWNLOAD": "1", "npm_config_ignore_scripts": "true"}
@@ -81,7 +103,7 @@ def render(source, png, workdir):
         # .npmrc and prefers a matching package in its node_modules, so a checkout being
         # processed could otherwise pick the registry, or the mermaid-cli that runs.
         subprocess.run(
-            ["npx", "-y", MMDC, "-i", mmd, "-o", png, "-s", "2", "-b", "white", "-p", config, "-q"],
+            ["npx", "-y", MMDC, "-i", mmd, "-o", dest, *look, "-p", config, "-q"],
             check=True, env=env, cwd=workdir, capture_output=True, text=True, timeout=TIMEOUT,
         )
     except FileNotFoundError:
@@ -96,6 +118,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("source")
     p.add_argument("--out")
+    p.add_argument("--format", choices=["png", "svg"], default="png")
     args = p.parse_args(argv)
 
     src = os.path.abspath(args.source)
@@ -109,29 +132,29 @@ def main(argv=None):
         return 2
 
     if ext == ".mmd":
-        jobs = [(text, f"{stem}.png")]
+        jobs = [(text, f"{stem}.{args.format}")]
     else:
         blocks = extract_blocks(text)
         if not blocks:
             print(f"mermaid-export: no mermaid fences in {src}", file=sys.stderr)
             return 1
-        jobs = [(b, f"{stem}-diagram-{i}.png") for i, b in enumerate(blocks, 1)]
+        jobs = [(b, f"{stem}-diagram-{i}.{args.format}") for i, b in enumerate(blocks, 1)]
 
     with tempfile.TemporaryDirectory() as work:
         rendered = []
         for i, (source, name) in enumerate(jobs):
-            png = os.path.join(work, f"d{i}.png")
+            drawn = os.path.join(work, f"d{i}.{args.format}")
             try:
-                render(source, png, work)
+                render(source, drawn, work, svg_id=svg_id_for(name) if args.format == "svg" else None)
             except ExportError as e:
                 print(f"mermaid-export: {name} failed to render:\n{e}", file=sys.stderr)
                 return 2
-            rendered.append((png, name))
+            rendered.append((drawn, name))
         os.makedirs(outdir, exist_ok=True)
         outputs = []
-        for png, name in rendered:
+        for drawn, name in rendered:
             dest = os.path.join(outdir, name)
-            shutil.move(png, dest)
+            shutil.move(drawn, dest)
             outputs.append(dest)
 
     print("\n".join(outputs))
