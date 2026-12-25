@@ -7,9 +7,16 @@ description = "Install Homebrew dependencies from Brewfile (dev-only casks when 
 # Homebrew only passes HOMEBREW_* variables through to the Brewfile; see its comment.
 run = "HOMEBREW_MISE_ENV=\"${MISE_ENV:-}\" brew bundle"
 
+# From npm, not Homebrew, which disabled its formula on 2026-12-18. Pinned because
+# validate_skills.test.cjs runs a script inside this package, so an upgrade should
+# be a deliberate change here. CI installs it with this task too.
+[tasks."install:gemini-cli"]
+description = "Install the pinned Gemini CLI from npm; `mise run test` uses its skill validator"
+run = "npm install -g @google/gemini-cli@0.74.1"
+
 [tasks."install:extensions"]
-description = "Install the Gemini CLI ralph extension"
-run = "gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent"
+description = "Install the Gemini CLI ralph extension, and the pinned Gemini CLI first if there isn't one `mise run test` can use"
+run = "{ command -v gemini && node scripts/validate_skills.test.cjs --has-validator; } >/dev/null 2>&1 || mise run install:gemini-cli; gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent"
 
 # TODO(LAR-370): a tracked hooksPath runs whatever hooks the checked-out branch
 # carries; decide the trust model before accepting outside contributors.
@@ -18,7 +25,7 @@ description = "Point git at the tracked .githooks/ directory (gitleaks pre-commi
 run = "git config core.hooksPath .githooks"
 
 [tasks.test]
-description = "Validate all skills via the gemini-cli Homebrew skill validator, then self-test publish-prep and the plugin and skill validators"
+description = "Validate all skills via gemini-cli's skill validator, then self-test publish-prep and the plugin and skill validators"
 run = "node scripts/validate_skills.test.cjs && node --test scripts/patch_my_hosts_install.test.cjs scripts/publish_prep.selftest.cjs scripts/validate_plugin.selftest.cjs scripts/validate_skills.selftest.cjs && python3 .claude/skills/browser-test-assist/scripts/test_chrome_test_profile_cleanup.py && node --test .claude/skills/browser-test-assist/test/check-setup.test.mjs .claude/skills/browser-test-assist/test/close-test-browser.test.mjs"
 
 [tasks."test:publish-prep"]
