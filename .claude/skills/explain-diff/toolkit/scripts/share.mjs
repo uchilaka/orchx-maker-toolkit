@@ -12,23 +12,31 @@
 //                                               published: {action: ask|auto|local, reason?, warning?}.
 //                                               <target> is a PR number or URL, a branch, A..B, a
 //                                               sha, or absent for the working tree. Exits 0
-//                                               whatever the decision.
+//                                               whatever the decision. For a PR it adds `artifact`,
+//                                               the same shape, for the `artifact` command.
 //   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--unattended]
 //                                               re-check the page and the publish gates, push the
 //                                               page to the Pages repo and comment its URL on the
 //                                               PR. Prints `published <url>` or `local <path>:
 //                                               <reason>`. Never prompts: the overlay asks first.
+//   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--unattended]
+//                                               draw the page's diagrams into a copy and attach it
+//                                               to the PR with gh pr-artifact, tied to the commit
+//                                               the page explains (its full sha). Prints
+//                                               `attached <url>` or `local <path>: <reason>`.
+//                                               Never prompts, never installs the extension.
 //   share.mjs setup-pages [--unattended]        create the public Pages repo (robots.txt, index.html)
 //                                               and enable Pages from main; refuses unattended.
 //
 // EXPLAIN_DIFF_STATE_DIR overrides the state root (default
 // ~/.claude/state/explain-diff); EXPLAIN_DIFF_BROWSE_DIR overrides where the
-// sibling browse skill lives. EXPLAIN_DIFF_CONFIG overrides the config file
+// sibling browse skill lives, and EXPLAIN_DIFF_EXPORT_DIR the sibling
+// check-mermaid-artifact skill. EXPLAIN_DIFF_CONFIG overrides the config file
 // (default ~/.config/orchx-maker/config.yml) and EXPLAIN_DIFF_PAGES_REMOTE the
 // Pages repo's clone URL. All of them exist for tests.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -62,6 +70,7 @@ export function pagePath(stateDir, owner, repo, key) {
 const stateDir = () => process.env.EXPLAIN_DIFF_STATE_DIR || join(homedir(), '.claude', 'state', 'explain-diff');
 // share.mjs sits at <skills>/explain-diff/toolkit/scripts, browse at <skills>/browse.
 const browseDir = () => process.env.EXPLAIN_DIFF_BROWSE_DIR || join(HERE, '..', '..', '..', 'browse');
+const exportDir = () => process.env.EXPLAIN_DIFF_EXPORT_DIR || join(HERE, '..', '..', '..', 'check-mermaid-artifact');
 
 // Nothing renders <pre class="mermaid"> for a page: without a loader every diagram
 // shows as its source text. So the page carries its own, and still works once it's
@@ -137,6 +146,49 @@ ${CLOSE}
   return html.slice(0, end) + scripts + html.slice(end);
 }
 
+// The text a browser reads from a block, for the entities a page escapes with.
+const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", nbsp: '\u00a0' };
+const textOf = (html) => html.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(\w+));/gi, (all, dec, hex, name) =>
+  (dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16)) : ENTITIES[name] ?? all));
+
+// A drawing goes into the page as markup, so it may carry nothing that runs or loads.
+const UNSAFE_SVG = /<script\b|@import|\son\w+\s*=|\b(?:src|href)\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)|url\(\s*["']?\s*(?:https?:|\/\/)/i;
+
+// The page with every mermaid block already drawn, for somewhere that runs a page's own
+// scripts but loads none, as GitHub's pull request artifacts do (seen 2026-12-25: the
+// quiz worked and the diagrams stayed source text). `render(source, id)` returns an SVG.
+//
+// The panel stays light in dark mode. A drawing has one set of colors, and restyling it
+// from here would mean a rule for every part of every diagram type.
+export function drawMermaid(page, render) {
+  const span = inlinedSpan(page);
+  const html = span ? page.slice(0, span[0]) + page.slice(span[1]) : page;
+  let n = 0;
+  // Comments and scripts are matched first, so a block named inside one is skipped.
+  const out = html.replace(new RegExp(`${NOT_CONTENT.source}|${MERMAID_BLOCK.source}`, 'g'), (all, _quote, source) => {
+    if (source === undefined) return all;
+    n += 1;
+    const svg = render(textOf(source), `diagram-${n}`);
+    if (UNSAFE_SVG.test(svg)) throw new Error(`diagram ${n} was drawn with a script or an outside link in it, so it can't go into the page`);
+    return `<div class="drawn">${svg}</div>`;
+  });
+  if (n === 0) return html;
+  const end = out.lastIndexOf('</body>');
+  const style = '<style>.drawn { background: #fff; color: #333; border-radius: 4px; padding: 0.75rem; } .drawn svg { display: block; margin: 0 auto; height: auto; }</style>\n';
+  return end < 0 ? out + style : out.slice(0, end) + style + out.slice(end);
+}
+
+// Draws through check-mermaid-artifact, which holds the mermaid-cli pin and finds Chrome.
+const svgRenderer = (dir) => (source, id) => {
+  const script = join(exportDir(), 'scripts', 'mermaid-export.py');
+  if (!existsSync(script)) throw new Error('drawing the diagrams needs the check-mermaid-artifact skill installed beside this one');
+  const src = join(dir, `${id}.mmd`);
+  writeFileSync(src, source);
+  const r = spawnSync('python3', [script, src, '--format', 'svg', '--out', dir], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`couldn't draw the diagrams: ${(r.stderr || r.error?.message || '').trim()}`);
+  return readFileSync(join(dir, `${id}.svg`), 'utf8').replace(/^<\?xml[^>]*\?>\s*/, '');
+};
+
 export async function loadMermaid() {
   const file = join(browseDir(), 'mermaid-loader.mjs');
   return existsSync(file) ? import(pathToFileURL(file).href) : null;
@@ -190,10 +242,28 @@ export function publishDecision(facts) {
   return warn.length ? { action: 'ask', warning: `Publishing makes the page public: ${warn.join(' and ')}.` } : { action: 'ask' };
 }
 
+// Whether a PR's page may be attached to the PR itself. Unlike Pages, that needs no
+// public repo: an artifact is seen by exactly the people who can see the PR.
+export function artifactDecision(facts) {
+  const local = (reason) => ({ action: 'local', reason });
+  if (facts.target.kind !== 'pr') return local('Only a PR has artifacts.');
+  if (facts.foreignHost) return local(`The PR is on ${facts.foreignHost}, and pages are only attached on github.com.`);
+  if (!facts.prFound) return local("gh couldn't see the PR. Check `gh auth status`, then try again.");
+  if (facts.unattended) return local('An unattended run never attaches a page to a PR.');
+  if (!facts.hasArtifacts) return local('Attaching needs a GitHub preview extension: `gh extension install github/gh-pr-artifact`.');
+  const warn = [];
+  if (!facts.ownPr) warn.push("the PR is someone else's");
+  const everyoneCanRead = facts.repos.some((r) => r.visibility == null || isPublic(r));
+  if (everyoneCanRead && (!Array.isArray(facts.labels) || facts.labels.some(isSecurity))) {
+    warn.push('the PR has a security label, or its labels could not be read, and the repo may be public');
+  }
+  return warn.length ? { action: 'ask', warning: `Before attaching: ${warn.join(', and ')}.` } : { action: 'ask' };
+}
+
 // Spawns a real binary. `gh` and `git` share this shape so tests inject stubs for both.
 const spawner = (bin) => async (args) => {
   const r = spawnSync(bin, args, { encoding: 'utf8' });
-  return { code: r.status ?? 1, stdout: r.stdout ?? '' };
+  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 };
 
 const parseJson = (res) => {
@@ -233,10 +303,12 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
   };
 
   let repos, isDraft = false, labels = [], sha = null, prFound = false, ghSlug = null, checked = [];
+  let ownPr = false, hasArtifacts = false, login = null;
+  const viewer = async () => (login ??= (await gh(['api', 'user', '--jq', '.login'])).stdout.trim());
   if (target.kind === 'pr') {
     // A PR URL names its repo; without --repo gh would look in the current directory's.
     const repoFlag = target.repo ? ['--repo', target.repo] : [];
-    const pr = parseJson(await gh(['pr', 'view', String(target.number), ...repoFlag, '--json', 'url,headRepository,isCrossRepository,isDraft,labels,headRefOid']));
+    const pr = parseJson(await gh(['pr', 'view', String(target.number), ...repoFlag, '--json', 'url,author,headRepository,isCrossRepository,isDraft,labels,headRefOid']));
     if (!pr) {
       // Without the PR we know nothing: unknown visibility and labels both fail closed.
       repos = [{ visibility: null }];
@@ -246,6 +318,8 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
       isDraft = Boolean(pr.isDraft);
       labels = Array.isArray(pr.labels) ? pr.labels.map((l) => l.name) : null;
       sha = pr.headRefOid || null;
+      ownPr = Boolean(pr.author?.login) && pr.author.login === await viewer();
+      hasArtifacts = /\bgithub\/gh-pr-artifact\b/.test((await gh(['extension', 'list'])).stdout);
       // A fork PR publishes the contents of both repos, so both must be public.
       // gh has no field for the base repo, but a PR's URL always names it.
       const slugs = [slugOf(pr.url), ...(pr.isCrossRepository ? [pr.headRepository?.nameWithOwner || null] : [])];
@@ -285,12 +359,11 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
 
   let pagesRepoExists = false;
   if (!pagesRepo) {
-    const login = (await gh(['api', 'user', '--jq', '.login'])).stdout.trim();
-    if (login) pagesRepo = `${login}/explainers`;
+    if (await viewer()) pagesRepo = `${login}/explainers`;
   }
   if (pagesRepo) pagesRepoExists = (await gh(['repo', 'view', pagesRepo])).code === 0;
 
-  return { target, repos, checked, uncommitted, unpushed, isDraft, labels, pagesRepoExists };
+  return { target, repos, checked, uncommitted, unpushed, isDraft, labels, pagesRepoExists, prFound, ownPr, hasArtifacts, head: sha };
 }
 
 // ---- Pages repo: config, push, PR comment ---------------------------------
@@ -493,6 +566,51 @@ async function publish(args, gh = spawner('gh')) {
   return 0;
 }
 
+async function attach(args, gh = spawner('gh')) {
+  const [page, ...extra] = positional(args, ['--owner', '--repo', '--key', '--pr', '--head']);
+  const [owner, repo, key, pr, head] = ['owner', 'repo', 'key', 'pr', 'head'].map((n) => flag(args, n));
+  if (!page || extra.length || !owner || !repo || !key || !/^\d+$/.test(pr ?? '') || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head ?? '')) {
+    console.error('usage: share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head <full sha> [--unattended]');
+    return 2;
+  }
+  segment('owner', owner); segment('repo', repo); segment('key', key);
+  const slug = `${owner}/${repo}`;
+  const checkPage = (file) => spawnSync(process.execPath, [join(HERE, 'check-page.mjs'), file], { encoding: 'utf8' });
+  const refuse = (reason) => { console.log(`local ${page}: ${reason}`); return 0; };
+
+  const c = checkPage(page);
+  if (c.status !== 0) {
+    process.stderr.write(c.stdout + c.stderr);
+    console.error(`not attached: ${page} fails check-page. Fix the problems above, then run share.mjs artifact again.`);
+    return c.status ?? 1;
+  }
+  const facts = await gatherFacts({ kind: 'pr', number: pr, repo: slug }, { gh, pagesRepo: readConfig().pagesRepo ?? undefined });
+  const decision = artifactDecision({ ...facts, unattended: args.includes('--unattended') });
+  if (decision.action === 'local') return refuse(decision.reason);
+  // GitHub shows an artifact as describing its commit, so a page about an older one
+  // would pass for a description of what's there now.
+  if (facts.head !== head) return refuse(`the page explains ${short(head)}, but the PR is now at ${short(facts.head)}. Explain it again first.`);
+
+  const dir = mkdtempSync(join(tmpdir(), 'explain-diff-artifact-'));
+  try {
+    const drawn = join(dir, 'page.html');
+    try { writeFileSync(drawn, drawMermaid(readFileSync(page, 'utf8'), svgRenderer(dir))); } catch (e) { return refuse(e.message); }
+    const again = checkPage(drawn);
+    if (again.status !== 0) { process.stderr.write(again.stdout + again.stderr); return refuse('the copy with its diagrams drawn fails check-page.'); }
+    const r = await gh(['pr-artifact', 'publish', pr, '-R', slug, `${drawn}#${key}`, '--commit', head]);
+    // Piped, it prints status, number, name, source and reason, tab-separated.
+    const [status, number] = r.stdout.split('\t');
+    if (r.code !== 0 || !['created', 'updated'].includes(status) || !/^\d+$/.test(number ?? '')) {
+      console.error(`artifact: gh pr-artifact publish failed on ${slug}#${pr}: ${(r.stderr || r.stdout).trim()}`);
+      return 1;
+    }
+    console.log(`attached https://github.com/${slug}/pull/${pr}/artifacts/${number}`);
+    return 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function setupPages(args, gh = spawner('gh')) {
   if (args.includes('--unattended')) { console.error('setup-pages: never create the Pages repo unattended; run it from a session a person is in.'); return 1; }
   const pagesRepo = await resolvePagesRepo(gh);
@@ -619,12 +737,15 @@ async function main(argv) {
     let target;
     try { target = parseTarget(rest[0]); } catch (e) { console.error(`decide: ${e.message}`); return 2; }
     const facts = await gatherFacts(target, { pagesRepo: readConfig().pagesRepo ?? undefined });
-    console.log(JSON.stringify(publishDecision({ ...facts, unattended })));
+    const decision = publishDecision({ ...facts, unattended });
+    if (target.kind === 'pr') decision.artifact = artifactDecision({ ...facts, unattended });
+    console.log(JSON.stringify(decision));
     return 0;
   }
   if (cmd === 'publish') return publish(args);
+  if (cmd === 'artifact') return attach(args);
   if (cmd === 'setup-pages') return setupPages(args);
-  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html> | decide [<target>] [--unattended] | publish <page.html> --owner O --repo R --key K ... | setup-pages)');
+  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html> | decide [<target>] [--unattended] | publish <page.html> --owner O --repo R --key K ... | artifact <page.html> --owner O --repo R --key K --pr N --head SHA | setup-pages)');
   return 2;
 }
 

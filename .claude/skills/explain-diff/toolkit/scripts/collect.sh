@@ -59,7 +59,7 @@ esac
 
 if [ -n "${pr:-}" ]; then
   command -v gh >/dev/null 2>&1 || { echo "explain-diff: gh is not installed" >&2; exit 3; }
-  meta="$(gh pr view "$pr" --json number,title,url,author,baseRefName,headRefName,state,isDraft,body,additions,deletions,changedFiles 2>/dev/null)" \
+  meta="$(gh pr view "$pr" --json number,title,url,author,baseRefName,headRefName,headRefOid,state,isDraft,body,additions,deletions,changedFiles 2>/dev/null)" \
     || { echo "explain-diff: gh can't see PR $pr (unauthenticated, or wrong repo)" >&2; exit 3; }
   diff="$(gh pr diff "$pr" 2>/dev/null)" || { echo "explain-diff: gh pr diff $pr failed" >&2; exit 3; }
   [ -n "$diff" ] || { echo "explain-diff: PR $pr has an empty diff" >&2; exit 2; }

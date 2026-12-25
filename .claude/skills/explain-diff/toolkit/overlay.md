@@ -8,6 +8,7 @@ Upstream's `SKILL.md` points here. This overlay amends upstream's Steps 1, 2 and
 - `git`: `collect.sh` reads the diff, the commits and the default branch.
 - `gh`: only for a PR target, and for telling whose change it is. Without it a PR target stops with exit 3; every other target works.
 - The `browse` skill, for a page with mermaid diagrams: the page inlines its diagram runtime (`browse/mermaid-runtime.js`). Without it, `share.mjs mermaid` stops and says so, and the diagrams have to be inline SVG.
+- Optional, for attaching a page to its PR: the `gh-pr-artifact` extension for `gh` (a GitHub preview), `python3`, `npx`, Chrome or Chromium, and the `check-mermaid-artifact` skill, which draws the diagrams. Without any of them the page stays local and the script says why. Never install the extension yourself.
 - Optional: the `pro-voice` skill with a profile in `~/.claude/voice/`, the Linear tools, and the `browse` skill for opening the page. Each is skipped when absent. <!-- publish-prep: allow portability — optional evidence source, skipped when absent -->
 
 ## Step 1 amended: no default mode
@@ -137,13 +138,32 @@ That runs `check-page.mjs` on the page first and refuses one that fails (exit 1,
 
 ### Publish
 
-After the local open, ask the toolkit whether the page may also be published, so a PR's reviewers can open it. Pass the same target Step 2 collected (a PR number or URL, a branch, `A..B`, a sha, or nothing for the working tree):
+After the local open, ask the toolkit whether the page may also leave this machine, so a PR's reviewers can open it. Pass the same target Step 2 collected (a PR number or URL, a branch, `A..B`, a sha, or nothing for the working tree):
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" decide <target>
 ```
 
-It prints one JSON line, `{"action": "ask" | "auto" | "local", "reason"?, "warning"?}`, and always exits 0. Act on `action`:
+It prints one JSON line, `{"action": "ask" | "auto" | "local", "reason"?, "warning"?}`, and always exits 0. For a PR it also has `artifact`, an object of the same shape. **Offer one destination, never both:**
+
+1. **`artifact.action` is `ask`:** offer to attach the page to the PR ("Attach to the PR" below), and ignore the top-level `action`. An artifact is seen by exactly the people who can see the PR, so this works on a private repo.
+2. **Anything else, or the user asked for a public link:** use the top-level `action` ("Publish to Pages" below). If both say `local`, give both reasons in one line.
+
+#### Attach to the PR
+
+Ask exactly one question, "Also attach this to PR <n>?", with the `artifact.warning` first if there is one. On a yes:
+
+```bash
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" artifact <page.html> --owner <owner> --repo <repo> --key <key> --pr <n> --head <headRefOid>
+```
+
+`<headRefOid>` is the full sha in the PR metadata the collector printed in Step 2, not a fresh lookup: it says which commit the page explains. If the PR has moved on since, the script refuses, and the page needs explaining again. The same key adds a version to the same artifact.
+
+GitHub runs an artifact's own scripts but loads nothing from outside, so the script draws every diagram into a copy first, on a light panel. The local page keeps its live diagrams. It answers `attached <url>`, or `local <path>: <reason>`, which you report as it is without retrying. Exit 1 means the page failed its check or GitHub refused it: give the error.
+
+#### Publish to Pages
+
+Act on the top-level `action`:
 
 - **`local`:** tell the user `reason` in one line, and don't offer to publish. A private repo, uncommitted work or unpushed commits are decided for them, and asking would only invite a yes the script would refuse anyway.
 - **`ask`:** ask exactly one question, "Also publish to `<url>`?", where `<url>` is `https://<pages-owner, lowercased>.github.io/<pages-name>/<owner>/<repo>/<key>.html` (the Pages repo is `explain-diff.pages_repo` in `~/.config/orchx-maker/config.yml`, default `<your gh login>/explainers`). If the JSON has a `warning`, say it first, in the same message. Publishing makes the page public, so don't publish on anything short of a yes.
