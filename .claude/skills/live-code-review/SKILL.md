@@ -45,7 +45,7 @@ Run `scripts/fetch-pr-context.sh [number]`. It auto-detects GitHub vs. GitLab fr
 
 ### Step 1: Load context
 
-Read the repo-root `CLAUDE.md` and any `CLAUDE.md` files in directories the diff touches — sub-agents review against team conventions, not just the raw diff. Extract a Jira-style ticket ID from the branch name or PR/MR body (pattern like `[A-Z]+-\d+`) for the file-naming convention later.
+Read the repo-root `CLAUDE.md` and any `CLAUDE.md` files in directories the diff touches — sub-agents review against team conventions, not just the raw diff. Find the ticket key for the file-naming convention later with `/pr-review`'s script, the one copy of that rule: pipe `gh pr view <number> --json headRefName,body` into `node "${CLAUDE_SKILL_DIR}/../pr-review/scripts/ticket-key.mjs" --reviews-dir ~/pr-reviews/<project>`, or run it with `--current-branch` for a branch-only review. Never type the branch name into the command: the PR's author chooses it, and git allows `$(…)` in branch names. (GitLab: build the same JSON from `glab mr view <n> -F json`'s `source_branch` and `description` with `jq`, still piped.) It prints the key or nothing; nothing means the file name drops the ticket segment.
 
 ### Step 2: Confirm scope only if genuinely ambiguous
 

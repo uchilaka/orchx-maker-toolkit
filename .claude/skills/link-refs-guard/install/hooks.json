@@ -1,0 +1,36 @@
+{
+  "description": "Block PR numbers (#32) and ticket ids (LAR-9) that aren't links: before gh posts a PR or issue body, comment or review, before notion-publish-md.py publishes, before a Linear or Claude Docs write, and in the final chat reply (sent back at most stop_max_blocks times). Needs node; without it nothing is checked. Ticket prefixes come from ~/.config/link-refs-guard/config.yml",
+  "mkdir": ["~/.config/link-refs-guard"],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); case $i in *'gh '*|*'gh\\t'*|*notion-publish-md*) printf '%s' \"$i\" | node \"{{SKILL_DIR}}/scripts/link-refs-guard.mjs\" pre;; esac"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*[Ll]inear.*__save_(issue|comment|document|status_update|project|milestone|release|release_note)|mcp__claude_ai_Claude_Docs__(batch|create|update)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{SKILL_DIR}}/scripts/link-refs-guard.mjs\" pre"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{SKILL_DIR}}/scripts/link-refs-guard.mjs\" stop"
+          }
+        ]
+      }
+    ]
+  }
+}

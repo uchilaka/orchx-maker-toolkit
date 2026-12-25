@@ -44,7 +44,14 @@ git diff main...HEAD
 git log main...HEAD --oneline
 ```
 
-Extract the ticket key from the branch name or PR body: any Jira- or Linear-style key matching `[A-Z]+-\d+`, such as `LAR-522`.
+Find the ticket key (`LAR-522`, `COM-1053`) with the bundled script. It trusts an uppercase key that is the branch's whole first segment (`LAR-686/slug`), then a Linear or Jira link in the PR body, and anywhere else only a key whose prefix already names a review in `~/pr-reviews/<project>/`, so look-alikes such as `UTF-8` or `feature/API-2-…` never become the key:
+
+```bash
+gh pr view <number> --json headRefName,body \
+  | node "${CLAUDE_SKILL_DIR}/scripts/ticket-key.mjs" --reviews-dir ~/pr-reviews/<project>
+```
+
+For a branch-only review, run it with `--current-branch` instead of the pipe. Never type the branch name into the command: a PR's author chooses it, and git allows `$(…)` in branch names. The script has no `--branch` flag for that reason. It prints the key or nothing; nothing means the file name drops the ticket segment (Step 5). Don't fall back to matching the body yourself.
 
 ### Step 3: Security check
 
