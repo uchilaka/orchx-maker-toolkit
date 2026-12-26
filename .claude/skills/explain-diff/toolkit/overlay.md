@@ -175,8 +175,10 @@ Act on the top-level `action`:
 On a yes, publish:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n>]
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n> --head <headRefOid>]
 ```
+
+For a PR target, `--head` is the full sha the collector printed in Step 2, as for attaching: the script refuses a page about an older commit.
 
 Pass `--pr <n>` when the target is a PR: the script then posts one comment with the link on that PR, unless a comment with the same link is already there. It re-checks the page and every gate itself, so it can answer `local <path>: <reason>` instead of `published <url>`: report that line as it is, and don't retry. If the push worked but the comment didn't, it still prints `published <url>` and warns on stderr: give the user the link and say the comment is missing.
 

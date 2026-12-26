@@ -14,7 +14,7 @@
 //                                               sha, or absent for the working tree. Exits 0
 //                                               whatever the decision. For a PR it adds `artifact`,
 //                                               the same shape, for the `artifact` command.
-//   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--unattended]
+//   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head SHA] [--unattended]
 //                                               re-check the page and the publish gates, push the
 //                                               page to the Pages repo and comment its URL on the
 //                                               PR. Prints `published <url>` or `local <path>:
@@ -563,13 +563,17 @@ function requireCheckedPage(page, command, notDone) {
   return c.status ?? 1;
 }
 
+const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+// A page about an older commit would pass for a description of what's there now.
+const stalePage = (head, now) => `the page explains ${short(head)}, but the PR is now at ${short(now)}. Explain it again first.`;
+
 async function publish(args, gh = spawner('gh')) {
-  const valueFlags = ['--owner', '--repo', '--key', '--pr', '--target'];
+  const valueFlags = ['--owner', '--repo', '--key', '--pr', '--target', '--head'];
   const unattended = args.includes('--unattended');
   const [page, ...extra] = positional(args, valueFlags);
-  const [owner, repo, key, pr] = ['owner', 'repo', 'key', 'pr'].map((n) => flag(args, n));
+  const [owner, repo, key, pr, head] = ['owner', 'repo', 'key', 'pr', 'head'].map((n) => flag(args, n));
   if (!page || extra.length || !owner || !repo || !key || (pr !== undefined && !/^\d+$/.test(pr))) {
-    console.error('usage: share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--unattended]');
+    console.error('usage: share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head <full sha>, required for a PR] [--unattended]');
     return 2;
   }
   segment('owner', owner); segment('repo', repo); segment('key', key);
@@ -589,6 +593,10 @@ async function publish(args, gh = spawner('gh')) {
   if (pr !== undefined && target.kind !== 'pr') {
     return refuse(`--pr ${pr} was given with a ${target.kind} target, so PR ${pr}'s own gates were never checked; target the PR itself.`);
   }
+  if (target.kind === 'pr' && !FULL_SHA.test(head ?? '')) {
+    console.error('publish: a PR page needs --head <full sha>, the commit the page explains.');
+    return 2;
+  }
   // A bare PR number would make gh look in the current directory's repo.
   if (target.kind === 'pr' && !target.repo) target.repo = `${owner}/${repo}`;
   const facts = await gatherFacts(target, { gh, pagesRepo });
@@ -606,6 +614,7 @@ async function publish(args, gh = spawner('gh')) {
   if (!facts.checked.some((c) => c.toLowerCase() === `${owner}/${repo}`.toLowerCase())) {
     return refuse(`the gates checked ${facts.checked.join(', ') || 'no repo'}, not ${owner}/${repo}, so the page stays local.`);
   }
+  if (target.kind === 'pr' && facts.head !== head) return refuse(stalePage(head, facts.head));
   const url = pagesUrl(pagesRepo, owner, repo, key);
   const clone = syncPagesClone(pagesRepo);
   const dest = join(clone.dir, owner, repo, `${key}.html`);
@@ -635,7 +644,7 @@ async function publish(args, gh = spawner('gh')) {
 async function attach(args, gh = spawner('gh')) {
   const [page, ...extra] = positional(args, ['--owner', '--repo', '--key', '--pr', '--head']);
   const [owner, repo, key, pr, head] = ['owner', 'repo', 'key', 'pr', 'head'].map((n) => flag(args, n));
-  if (!page || extra.length || !owner || !repo || !key || !/^\d+$/.test(pr ?? '') || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head ?? '')) {
+  if (!page || extra.length || !owner || !repo || !key || !/^\d+$/.test(pr ?? '') || !FULL_SHA.test(head ?? '')) {
     console.error('usage: share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head <full sha> [--accept-warning] [--unattended]');
     return 2;
   }
@@ -653,9 +662,7 @@ async function attach(args, gh = spawner('gh')) {
   // Worked out again here, since a label or the repo's visibility may have changed since
   // `decide`, or nobody ran it.
   if (decision.warning && !args.includes('--accept-warning')) return refuse(`${decision.warning} Show the user this, and pass --accept-warning only if they still say yes.`);
-  // GitHub shows an artifact as describing its commit, so a page about an older one
-  // would pass for a description of what's there now.
-  if (facts.head !== head) return refuse(`the page explains ${short(head)}, but the PR is now at ${short(facts.head)}. Explain it again first.`);
+  if (facts.head !== head) return refuse(stalePage(head, facts.head));
 
   const dir = mkdtempSync(join(tmpdir(), 'explain-diff-artifact-'));
   try {

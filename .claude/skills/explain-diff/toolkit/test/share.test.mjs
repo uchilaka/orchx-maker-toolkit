@@ -610,6 +610,7 @@ describe("readConfig", () => {
 // repo and a fake `gh` first on PATH. The fake logs each call's argv as one JSON
 // line and answers from env. Nothing here reaches GitHub.
 describe("CLI publish and setup-pages", () => {
+  const HEAD = "abc1234".padEnd(40, "0");
   const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
   const git = (args, cwd) => spawnSync("git", args, { encoding: "utf8", cwd, env: { ...process.env, ...GIT_ENV } });
   const FAKE_GH = `#!/usr/bin/env node
@@ -621,7 +622,7 @@ const has = (...w) => w.every((x, i) => a[i] === x);
 if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
 else if (has("pr", "view") && a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
-else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "abc1234" });
+else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
 else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;
@@ -650,7 +651,7 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     const show = (p) => git(["show", `main:${p}`], remote).stdout;
     return { root, remote, state, config, page, run, calls, files, show };
   };
-  const PUB = (t, extra = []) => ["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", "--pr", "7", ...extra];
+  const PUB = (t, extra = []) => ["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", "--pr", "7", "--head", HEAD, ...extra];
   const URL = "https://octo.github.io/explainers/acme/app/pr-7-summary.html";
   const commentCalls = (t) => t.calls().filter((c) => c[0] === "pr" && c[1] === "comment");
 
@@ -661,6 +662,26 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     assert.equal(r.stdout.trim(), `published ${URL}`);
     assert.deepEqual(t.files(), ["acme/app/pr-7-summary.html"]);
     assert.equal(git(["log", "-1", "--format=%s", "main"], t.remote).stdout.trim(), "explain: acme/app pr-7-summary");
+  });
+  test("publish refuses a page about an older commit, and pushes nothing", () => {
+    const t = setup();
+    const old = "f".repeat(40);
+    const r = t.run(PUB(t).map((a) => (a === HEAD ? old : a)));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*explains fffffff, but the PR is now at abc1234/);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(commentCalls(t), []);
+  });
+  test("publish won't take a PR's page without the full commit it explains", () => {
+    const t = setup();
+    const args = PUB(t);
+    const at = args.indexOf("--head");
+    for (const bad of [args.toSpliced(at, 2), args.with(at + 1, "abc1234"), [...args.slice(0, 8), "--target", "7"]]) {
+      const r = t.run(bad);
+      assert.equal(r.status, 2, bad.join(" "));
+      assert.match(r.stderr, /--head/);
+    }
+    assert.deepEqual(t.files(), []);
   });
   test("publish injects the noindex meta into the copy and leaves the original alone", () => {
     const t = setup();
@@ -726,21 +747,21 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     git(["add", "stray.txt"], clone);
     git(["commit", "-m", "stray local commit"], clone);
     writeFileSync(join(clone, "untracked.txt"), "y");
-    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-expert", "--pr", "7"]).status, 0);
+    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-expert", "--pr", "7", "--head", HEAD]).status, 0);
     assert.deepEqual(t.files().sort(), ["acme/app/pr-7-expert.html", "acme/app/pr-7-summary.html"].sort());
     assert.ok(!git(["log", "--format=%s", "main"], t.remote).stdout.includes("stray"));
     assert.ok(!existsSync(join(clone, "untracked.txt")));
   });
   test("publish refuses when the gated repo is not the owner/repo it publishes to", () => {
     const t = setup();
-    const r = t.run(["publish", t.page, "--owner", "corp", "--repo", "secret", "--key", "k", "--target", "https://github.com/acme/app/pull/1"]);
+    const r = t.run(["publish", t.page, "--owner", "corp", "--repo", "secret", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD]);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^local .*acme\/app, not corp\/secret/);
     assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
   });
   test("the owner/repo comparison ignores case", () => {
     const t = setup();
-    assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1"]).stdout, /^published /);
+    assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD]).stdout, /^published /);
   });
   test("publish refuses --pr N with a non-PR target, and comments nothing", () => {
     const t = setup();
@@ -846,7 +867,7 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
   });
   test("--target overrides the PR the gates are checked against", () => {
     const t = setup();
-    const r = t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--target", "9"]);
+    const r = t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--target", "9", "--head", HEAD]);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(t.calls().some((c) => c[0] === "pr" && c[1] === "view" && c[2] === "9"));
   });
