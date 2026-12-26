@@ -9,25 +9,30 @@
 //                                               print the page key for a target
 //   share.mjs mermaid <page.html>               inline the diagram runtime, in place
 //   share.mjs decide [<target>] [--unattended]  print, as one JSON line, whether the page may be
-//                                               published: {action: ask|local, reason?, warning?}.
+//                                               published: {action: ask|local, reason?, warning?,
+//                                               warningId?}. warningId is the first 12 hex of the
+//                                               sha256 of the warning's text.
 //                                               <target> is a PR number or URL, a branch, A..B, a
 //                                               sha, or absent for the working tree. Exits 0
 //                                               whatever the decision. For a PR it adds `artifact`,
 //                                               the same shape, for the `artifact` command.
-//   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head SHA] [--accept-warning] [--unattended]
+//   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head SHA] [--accept-warning ID] [--unattended]
 //                                               re-check the page and the publish gates, push the
 //                                               page to the Pages repo and comment its URL on the
 //                                               PR. Prints `published <url>` or `local <path>:
 //                                               <reason>`. Never prompts: the overlay asks first,
-//                                               and the warning stops it until --accept-warning.
-//   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--accept-warning] [--unattended]
+//                                               and the warning stops it until --accept-warning ID,
+//                                               the warningId of the warning the user said yes to.
+//                                               An id for any other warning is refused, and the
+//                                               new warning shown with its id.
+//   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--accept-warning ID] [--unattended]
 //                                               draw the page's diagrams into a copy and attach it
 //                                               to the PR with gh pr-artifact, tied to the commit
 //                                               the page explains (its full sha). Prints
 //                                               `attached <url>` or `local <path>: <reason>`.
 //                                               Never prompts, never installs the extension.
 //                                               A warning (a public repo, someone else's PR, a
-//                                               security label) stops it until --accept-warning.
+//                                               security label) stops it until --accept-warning ID.
 //   share.mjs setup-pages [--unattended]        create the public Pages repo (robots.txt, index.html)
 //                                               and enable Pages from main; refuses unattended.
 //
@@ -38,6 +43,7 @@
 // (default ~/.config/orchx-maker/config.yml) and EXPLAIN_DIFF_PAGES_REMOTE the
 // Pages repo's clone URL. All of them exist for tests.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -572,16 +578,38 @@ const stalePage = (head, now) => `the page explains ${short(head)}, but the PR i
 
 // Worked out again by both commands, since a label or the repo's visibility may have
 // changed since `decide`, or nobody ran it.
-const notAccepted = (warning) => `${warning} Show the user this, and pass --accept-warning only if they still say yes.`;
+//
+// The user's yes is to one warning, so --accept-warning carries that warning's id: the
+// first 12 hex characters of the sha256 of its exact text. A warning that has changed
+// since the user saw it has a different id, and is refused and shown again.
+export const warningId = (warning) => createHash('sha256').update(warning).digest('hex').slice(0, 12);
+const WARNING_ID = /^[0-9a-f]{12}$/;
+
+// The id given to --accept-warning: undefined when the flag is absent, null when it is
+// there without a well-formed id (a usage error).
+const acceptedId = (args) => {
+  if (!args.includes('--accept-warning')) return undefined;
+  const id = flag(args, 'accept-warning');
+  return WARNING_ID.test(id ?? '') ? id : null;
+};
+const ACCEPT_USAGE = '--accept-warning takes the warningId that `decide` printed beside the warning, as 12 hex characters.';
+
+// Null when the caller has accepted this very warning (or there is none to accept).
+const notAccepted = (warning, accepted) => {
+  if (!warning || accepted === warningId(warning)) return null;
+  return `${warning} Show the user this warning, and pass --accept-warning ${warningId(warning)} only if they say yes to it.`;
+};
 
 async function publish(args, gh = spawner('gh')) {
-  const valueFlags = ['--owner', '--repo', '--key', '--pr', '--target', '--head'];
+  const valueFlags = ['--owner', '--repo', '--key', '--pr', '--target', '--head', '--accept-warning'];
   const [page, ...extra] = positional(args, valueFlags);
   const [owner, repo, key, pr, head] = ['owner', 'repo', 'key', 'pr', 'head'].map((n) => flag(args, n));
   if (!page || extra.length || !owner || !repo || !key || (pr !== undefined && !/^\d+$/.test(pr))) {
-    console.error('usage: share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head <full sha>, required for a PR] [--accept-warning] [--unattended]');
+    console.error('usage: share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head <full sha>, required for a PR] [--accept-warning <warningId>] [--unattended]');
     return 2;
   }
+  const accepted = acceptedId(args);
+  if (accepted === null) { console.error(`publish: ${ACCEPT_USAGE}`); return 2; }
   segment('owner', owner); segment('repo', repo); segment('key', key);
 
   const failed = requireCheckedPage(page, 'publish', 'not published');
@@ -621,7 +649,8 @@ async function publish(args, gh = spawner('gh')) {
   if (target.kind === 'pr' && target.repo.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) {
     return refuse(`the PR is in ${target.repo}, so the page is published under that, not ${owner}/${repo}.`);
   }
-  if (!args.includes('--accept-warning')) return refuse(notAccepted(decision.warning));
+  const unseen = notAccepted(decision.warning, accepted);
+  if (unseen) return refuse(unseen);
   if (target.kind === 'pr' && facts.head !== head) return refuse(stalePage(head, facts.head));
   const url = pagesUrl(pagesRepo, owner, repo, key);
   const clone = syncPagesClone(pagesRepo);
@@ -650,12 +679,14 @@ async function publish(args, gh = spawner('gh')) {
 }
 
 async function attach(args, gh = spawner('gh')) {
-  const [page, ...extra] = positional(args, ['--owner', '--repo', '--key', '--pr', '--head']);
+  const [page, ...extra] = positional(args, ['--owner', '--repo', '--key', '--pr', '--head', '--accept-warning']);
   const [owner, repo, key, pr, head] = ['owner', 'repo', 'key', 'pr', 'head'].map((n) => flag(args, n));
   if (!page || extra.length || !owner || !repo || !key || !/^\d+$/.test(pr ?? '') || !FULL_SHA.test(head ?? '')) {
-    console.error('usage: share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head <full sha> [--accept-warning] [--unattended]');
+    console.error('usage: share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head <full sha> [--accept-warning <warningId>] [--unattended]');
     return 2;
   }
+  const accepted = acceptedId(args);
+  if (accepted === null) { console.error(`artifact: ${ACCEPT_USAGE}`); return 2; }
   segment('owner', owner); segment('repo', repo); segment('key', key);
   const slug = `${owner}/${repo}`;
   const refuse = (reason) => { console.log(`local ${page}: ${reason}`); return 0; };
@@ -667,7 +698,8 @@ async function attach(args, gh = spawner('gh')) {
   if (decision.action === 'local') return refuse(decision.reason);
   // The gates vouch for the repo in the PR's own URL, so that must be the one named here.
   if (!facts.checked.some((c) => c.toLowerCase() === slug.toLowerCase())) return refuse(`the gates checked ${facts.checked.join(', ') || 'no repo'}, not ${slug}.`);
-  if (decision.warning && !args.includes('--accept-warning')) return refuse(notAccepted(decision.warning));
+  const unseen = notAccepted(decision.warning, accepted);
+  if (unseen) return refuse(unseen);
   if (facts.head !== head) return refuse(stalePage(head, facts.head));
 
   const dir = mkdtempSync(join(tmpdir(), 'explain-diff-artifact-'));
@@ -815,8 +847,10 @@ async function main(argv) {
     let target;
     try { target = parseTarget(rest[0]); } catch (e) { console.error(`decide: ${e.message}`); return 2; }
     const facts = await gatherFacts(target);
-    const decision = publishDecision({ ...facts, unattended });
-    if (target.kind === 'pr') decision.artifact = artifactDecision({ ...facts, unattended });
+    // The id goes beside the warning, for the caller to hand back to publish or artifact.
+    const withId = (d) => (d.warning ? { ...d, warningId: warningId(d.warning) } : d);
+    const decision = withId(publishDecision({ ...facts, unattended }));
+    if (target.kind === 'pr') decision.artifact = withId(artifactDecision({ ...facts, unattended }));
     console.log(JSON.stringify(decision));
     return 0;
   }

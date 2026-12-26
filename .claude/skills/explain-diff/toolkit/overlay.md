@@ -144,7 +144,7 @@ After the local open, ask the toolkit whether the page may also leave this machi
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" decide <target>
 ```
 
-It prints one JSON line, `{"action": "ask" | "local", "reason"?, "warning"?}`, and always exits 0. For a PR it also has `artifact`, an object of the same shape. **Offer one destination at a time.** Take the first of these that fits:
+It prints one JSON line, `{"action": "ask" | "local", "reason"?, "warning"?, "warningId"?}`, and always exits 0. `warningId` is the id of that exact warning text: the first 12 hex characters of its sha256. For a PR it also has `artifact`, an object of the same shape, with its own `warning` and `warningId`. **Offer one destination at a time.** Take the first of these that fits:
 
 1. **The user asked for a public link:** use the top-level `action` ("Publish to Pages" below).
 2. **`artifact.action` is `ask`:** offer to attach the page to the PR ("Attach to the PR" below), and ignore the top-level `action`. An artifact is seen by exactly the people who can see the PR, so this works on a private repo.
@@ -155,10 +155,10 @@ It prints one JSON line, `{"action": "ask" | "local", "reason"?, "warning"?}`, a
 Ask exactly one question that says who will see the page: "Also attach this to PR <n>, where everyone who can see the PR can read it?" If there's an `artifact.warning`, say it first, in the same message. When the repo is public, name anything on the page that came from a ticket, a plan or a review note, so the user can have it taken out. On a yes:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" artifact <page.html> --owner <owner> --repo <repo> --key <key> --pr <n> --head <headRefOid> [--accept-warning]
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" artifact <page.html> --owner <owner> --repo <repo> --key <key> --pr <n> --head <headRefOid> [--accept-warning <artifact.warningId>]
 ```
 
-Pass `--accept-warning` only when you showed the user the warning and they said yes to it. Without it the script works the warning out again and refuses, so a label or a visibility change since `decide` isn't missed.
+Pass `--accept-warning <artifact.warningId>` only when you showed the user that warning and they said yes to it; leave it out when there is no warning. The script works the warning out again and proceeds only if its id is the one you passed, so a label or a visibility change since `decide` isn't missed. When it refuses with `local <path>: <warning> ...`, that is the new warning with its new id: show the user the new warning, ask again, and pass the new id only on a yes. A bare `--accept-warning`, or an id that isn't 12 hex characters, is a usage error (exit 2).
 
 `<headRefOid>` is the full sha in the PR metadata the collector printed in Step 2, not a fresh lookup: it says which commit the page explains. If the PR has moved on since, the script refuses, and the page needs explaining again. The same key adds a version to the same artifact.
 
@@ -174,10 +174,10 @@ Act on the top-level `action`:
 On a yes, publish:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n> --head <headRefOid>] --accept-warning
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n> --head <headRefOid>] --accept-warning <warningId>
 ```
 
-Pass `--accept-warning` only when you showed the user the warning and they said yes to it, as for attaching. An unattended run never publishes: the page would be public with nobody to accept that.
+Pass `--accept-warning <warningId>`, the top-level `warningId` from `decide`, only when you showed the user the warning and they said yes to it, as for attaching. Pages always warns, so the id is always needed; if the script answers with a new warning, show it and ask again. An unattended run never publishes: the page would be public with nobody to accept that.
 
 For a PR target, `--head` is the full sha the collector printed in Step 2, as for attaching: the script refuses a page about an older commit.
 
