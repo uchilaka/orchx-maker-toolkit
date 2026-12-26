@@ -615,6 +615,12 @@ async function publish(args, gh = spawner('gh')) {
   if (!facts.checked.some((c) => c.toLowerCase() === `${owner}/${repo}`.toLowerCase())) {
     return refuse(`the gates checked ${facts.checked.join(', ') || 'no repo'}, not ${owner}/${repo}, so the page stays local.`);
   }
+  // A fork PR's gates cover both repos, but the comment goes to <owner>/<repo>, and
+  // PR N exists only in the base repo, the one the PR's URL names. Under the head
+  // repo's name the page would be filed there and the comment land on another PR.
+  if (target.kind === 'pr' && target.repo.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) {
+    return refuse(`the PR is in ${target.repo}, so the page is published under that, not ${owner}/${repo}.`);
+  }
   if (!args.includes('--accept-warning')) return refuse(notAccepted(decision.warning));
   if (target.kind === 'pr' && facts.head !== head) return refuse(stalePage(head, facts.head));
   const url = pagesUrl(pagesRepo, owner, repo, key);

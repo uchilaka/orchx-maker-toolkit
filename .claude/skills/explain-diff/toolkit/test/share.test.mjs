@@ -633,7 +633,7 @@ const has = (...w) => w.every((x, i) => a[i] === x);
 if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
 else if (has("pr", "view") && a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
-else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: "Octo" }, headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
+else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: "Octo" }, headRepository: { name: "app", nameWithOwner: e.FAKE_GH_FORK ? "fork/app" : "acme/app" }, isCrossRepository: Boolean(e.FAKE_GH_FORK), isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
 else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;
@@ -769,6 +769,17 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^local .*acme\/app, not corp\/secret/);
     assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
+  });
+  test("a fork PR publishes only under its base repo, never the head repo's name", () => {
+    const t = setup();
+    const forkArgs = (owner) => ["publish", t.page, "--owner", owner, "--repo", "app", "--key", "pr-7-summary", "--target", "https://github.com/acme/app/pull/7", "--pr", "7", "--head", HEAD, "--accept-warning"];
+    const r = t.run(forkArgs("fork"), { FAKE_GH_FORK: "1" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*PR is in acme\/app.*not fork\/app/);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(commentCalls(t), []);
+    // the base repo itself still publishes, in any case
+    assert.match(t.run(forkArgs("ACME"), { FAKE_GH_FORK: "1" }).stdout, /^published /);
   });
   test("the owner/repo comparison ignores case", () => {
     const t = setup();
