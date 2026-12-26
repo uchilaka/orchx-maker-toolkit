@@ -2,6 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { renderMarkdown, htmlPage, docPage, STATUS_STYLES } from "../serve-md.mjs";
+import { MERMAID_RUNTIME } from "../mermaid-loader.mjs";
 import { PLAN } from "./helpers.mjs";
 
 const { html, toc } = renderMarkdown(PLAN);
@@ -140,7 +141,7 @@ describe("page shell", () => {
 
   test("mermaid loads, pinned, only on pages that hold a diagram", () => {
     const withDiagram = htmlPage("T", renderMarkdown("```mermaid\nflowchart LR\n  A --> B\n```").html);
-    assert.match(withDiagram, /cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\/mermaid\.esm\.min\.mjs/);
+    assert.match(withDiagram, /cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/dist\/mermaid\.min\.js/);
     assert.doesNotMatch(page, /mermaid/);
   });
 
@@ -329,13 +330,20 @@ describe("mermaid theme script", () => {
     };
   }
 
+  // The runtime is inlined raw inside a <script>, here and in /explain-diff pages, and
+  // /explain-diff finds its copy again by its marker comments. Either string in the
+  // runtime's own text would cut the script short or misplace the copy.
+  test("the runtime's source is safe to inline", () => {
+    assert.doesNotMatch(MERMAID_RUNTIME, /<\/script|<!--|-->/i);
+  });
+
   test("pages with a diagram carry the theme script; others don't", () => {
     assert.ok(scriptMatch, "diagram page has <script data-browse-mermaid>");
     assert.doesNotMatch(htmlPage("T", "<p>x</p>"), /data-browse-mermaid/);
   });
 
-  test("the module script hands the pinned mermaid to browseMermaid instead of auto-rendering", () => {
-    assert.match(diagramPage, /import mermaid from "https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/[^"]+";\s*window\.browseMermaid\(mermaid\);/);
+  test("the loader hands the pinned, hash-checked mermaid to browseMermaid instead of auto-rendering", () => {
+    assert.match(diagramPage, /<script async src="https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\/[^"]+" integrity="sha384-[A-Za-z0-9+\/]{64}" crossorigin="anonymous" onload="window\.browseMermaid\(window\.mermaid\)"><\/script>/);
     assert.doesNotMatch(diagramPage, /startOnLoad: true/);
   });
 

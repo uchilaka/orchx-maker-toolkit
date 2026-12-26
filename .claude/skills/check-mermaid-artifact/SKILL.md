@@ -41,6 +41,9 @@ Two rules this enforces:
    pinned, its dependencies aren't), and Chrome or Chromium: Google Chrome's macOS app,
    or `google-chrome` or `chromium` on PATH. Set `MERMAID_CHROME` to use another binary.
 
+   `--format svg` writes SVGs instead, for inlining into an HTML page that can't load
+   mermaid itself (`/explain-diff` uses it for GitHub pull request artifacts).
+
 3. **Publish.** Upload each PNG through the destination's own upload path (for Linear,
    `prepare_file_upload`) and embed it where the fence was. Keep the mermaid source
    beside each image in a collapsible section, so the diagram stays editable.
