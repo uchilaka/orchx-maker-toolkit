@@ -144,7 +144,7 @@ After the local open, ask the toolkit whether the page may also leave this machi
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" decide <target>
 ```
 
-It prints one JSON line, `{"action": "ask" | "auto" | "local", "reason"?, "warning"?}`, and always exits 0. For a PR it also has `artifact`, an object of the same shape. **Offer one destination at a time.** Take the first of these that fits:
+It prints one JSON line, `{"action": "ask" | "local", "reason"?, "warning"?, "warningId"?}`, and always exits 0. `warningId` is the id of that exact warning text: the first 12 hex characters of its sha256. For a PR it also has `artifact`, an object of the same shape, with its own `warning` and `warningId`. **Offer one destination at a time.** Take the first of these that fits:
 
 1. **The user asked for a public link:** use the top-level `action` ("Publish to Pages" below).
 2. **`artifact.action` is `ask`:** offer to attach the page to the PR ("Attach to the PR" below), and ignore the top-level `action`. An artifact is seen by exactly the people who can see the PR, so this works on a private repo.
@@ -155,10 +155,10 @@ It prints one JSON line, `{"action": "ask" | "auto" | "local", "reason"?, "warni
 Ask exactly one question that says who will see the page: "Also attach this to PR <n>, where everyone who can see the PR can read it?" If there's an `artifact.warning`, say it first, in the same message. When the repo is public, name anything on the page that came from a ticket, a plan or a review note, so the user can have it taken out. On a yes:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" artifact <page.html> --owner <owner> --repo <repo> --key <key> --pr <n> --head <headRefOid> [--accept-warning]
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" artifact <page.html> --owner <owner> --repo <repo> --key <key> --pr <n> --head <headRefOid> [--accept-warning <artifact.warningId>]
 ```
 
-Pass `--accept-warning` only when you showed the user the warning and they said yes to it. Without it the script works the warning out again and refuses, so a label or a visibility change since `decide` isn't missed.
+Pass `--accept-warning <artifact.warningId>` only when you showed the user that warning and they said yes to it; leave it out when there is no warning. The script works the warning out again and proceeds only if its id is the one you passed, so a label or a visibility change since `decide` isn't missed. When it refuses with `local <path>: <warning> ...`, that is the new warning with its new id: show the user the new warning, ask again, and pass the new id only on a yes. A bare `--accept-warning`, or an id that isn't 12 hex characters, is a usage error (exit 2).
 
 `<headRefOid>` is the full sha in the PR metadata the collector printed in Step 2, not a fresh lookup: it says which commit the page explains. If the PR has moved on since, the script refuses, and the page needs explaining again. The same key adds a version to the same artifact.
 
@@ -169,14 +169,17 @@ GitHub runs an artifact's own scripts but loads nothing from outside, so the scr
 Act on the top-level `action`:
 
 - **`local`:** tell the user `reason` in one line, and don't offer to publish. A private repo, uncommitted work or unpushed commits are decided for them, and asking would only invite a yes the script would refuse anyway.
-- **`ask`:** ask exactly one question, "Also publish to `<url>`?", where `<url>` is `https://<pages-owner, lowercased>.github.io/<pages-name>/<owner>/<repo>/<key>.html` (the Pages repo is `explain-diff.pages_repo` in `~/.config/orchx-maker/config.yml`, default `<your gh login>/explainers`). If the JSON has a `warning`, say it first, in the same message. Publishing makes the page public, so don't publish on anything short of a yes.
-- **`auto`:** only an unattended run gets this, and the attended flow has nothing to ask. Go to the command below.
+- **`ask`:** say the JSON's `warning` first, and name anything on the page that came from a ticket, a plan or a review note, so the user can have it taken out. In the same message, ask exactly one question, "Also publish to `<url>`?", where `<url>` is `https://<pages-owner, lowercased>.github.io/<pages-name>/<owner>/<repo>/<key>.html` (the Pages repo is `explain-diff.pages_repo` in `~/.config/orchx-maker/config.yml`, default `<your gh login>/explainers`). Publishing makes the page public, so don't publish on anything short of a yes.
 
 On a yes, publish:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n>]
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n> --head <headRefOid>] --accept-warning <warningId>
 ```
+
+Pass `--accept-warning <warningId>`, the top-level `warningId` from `decide`, only when you showed the user the warning and they said yes to it, as for attaching. Pages always warns, so the id is always needed; if the script answers with a new warning, show it and ask again. An unattended run never publishes: the page would be public with nobody to accept that.
+
+For a PR target, `--head` is the full sha the collector printed in Step 2, as for attaching: the script refuses a page about an older commit.
 
 Pass `--pr <n>` when the target is a PR: the script then posts one comment with the link on that PR, unless a comment with the same link is already there. It re-checks the page and every gate itself, so it can answer `local <path>: <reason>` instead of `published <url>`: report that line as it is, and don't retry. If the push worked but the comment didn't, it still prints `published <url>` and warns on stderr: give the user the link and say the comment is missing.
 

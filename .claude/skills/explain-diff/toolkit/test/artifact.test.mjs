@@ -5,6 +5,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -144,7 +145,7 @@ else if (has("api", "user")) process.stdout.write("octo\\n");
 else if (has("extension", "list")) process.stdout.write(e.FAKE_NO_EXT ? "gh other\\tx/gh-other\\tv1\\n" : "gh pr-artifact\\t" + (e.FAKE_EXT || "github/gh-pr-artifact") + "\\tv0.5.1\\n");
 else if (has("pr", "view")) {
   if (a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exit(1);
-  process.stdout.write(JSON.stringify({ url: (e.FAKE_URL || "https://github.com/acme/app/pull/") + a[2], author: { login: e.FAKE_AUTHOR || "octo" }, headRepository: { nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: [], headRefOid: e.FAKE_HEAD || "${HEAD}" }));
+  process.stdout.write(JSON.stringify({ url: (e.FAKE_URL || "https://github.com/acme/app/pull/") + a[2], author: { login: e.FAKE_AUTHOR || "octo" }, headRepository: { nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_LABELS || "[]"), headRefOid: e.FAKE_HEAD || "${HEAD}" }));
 } else if (has("repo", "view")) process.stdout.write(JSON.stringify({ visibility: e.FAKE_VISIBILITY || "PRIVATE" }));
 else if (has("pr-artifact", "publish")) {
   if (e.FAKE_PUBLISH_FAIL) { process.stderr.write("HTTP 403: not enabled for you\\n"); process.exit(1); }
@@ -226,19 +227,47 @@ describe("CLI artifact", () => {
     assert.equal(r.status, 1);
     assert.equal(r.stdout, "");
   });
-  test("a warning stops the attach until the caller says it was accepted", () => {
+  const idOf = (t, env) => JSON.parse(t.run(env, ["decide", "7"]).stdout).artifact.warningId;
+  test("a warning stops the attach until the caller passes that warning's id", () => {
     const t = setup();
-    const r = t.run({ FAKE_VISIBILITY: "PUBLIC" });
+    const env = { FAKE_VISIBILITY: "PUBLIC" };
+    const r = t.run(env);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^local .*anyone.*--accept-warning/);
+    assert.match(r.stdout, /^local .*anyone.*--accept-warning [0-9a-f]{12}/);
     assert.deepEqual(t.published(), []);
     const page = ["artifact", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--pr", "7", "--head", HEAD];
-    assert.match(t.run({ FAKE_VISIBILITY: "PUBLIC" }, [...page, "--accept-warning"]).stdout, /^attached /);
+    const id = idOf(t, env);
+    const warning = JSON.parse(t.run(env, ["decide", "7"]).stdout).artifact.warning;
+    assert.equal(id, createHash("sha256").update(warning).digest("hex").slice(0, 12));
+    assert.match(id, /^[0-9a-f]{12}$/);
+    assert.match(t.run(env, [...page, "--accept-warning", id]).stdout, /^attached /);
+  });
+  test("an id for a different warning is refused, shown the new one, and attaches nothing", () => {
+    const t = setup();
+    const page = ["artifact", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--pr", "7", "--head", HEAD];
+    const before = idOf(t, { FAKE_VISIBILITY: "PUBLIC" });
+    const env = { FAKE_VISIBILITY: "PUBLIC", FAKE_LABELS: JSON.stringify([{ name: "security" }]) };
+    const after = idOf(t, env);
+    assert.notEqual(before, after);
+    const r = t.run(env, [...page, "--accept-warning", before]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.startsWith("local "), r.stdout);
+    assert.ok(r.stdout.includes(`--accept-warning ${after}`), r.stdout);
+    assert.deepEqual(t.published(), []);
+  });
+  test("--accept-warning needs the id: bare or malformed is a usage error", () => {
+    const t = setup();
+    const page = ["artifact", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--pr", "7", "--head", HEAD];
+    for (const bad of [[], ["--unattended"], ["nonsense"]]) {
+      const r = t.run({ FAKE_VISIBILITY: "PUBLIC" }, [...page, "--accept-warning", ...bad]);
+      assert.equal(r.status, 2, bad.join(" "));
+      assert.match(r.stderr, /--accept-warning/);
+    }
   });
   test("an unattended run never attaches, whatever was accepted", () => {
     const t = setup();
     const page = ["artifact", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--pr", "7", "--head", HEAD];
-    assert.match(t.run({}, [...page, "--unattended", "--accept-warning"]).stdout, /^local .*unattended/);
+    assert.match(t.run({}, [...page, "--unattended", "--accept-warning", "0".repeat(12)]).stdout, /^local .*unattended/);
     assert.deepEqual(t.published(), []);
     const d = JSON.parse(t.run({}, ["decide", "https://github.com/acme/app/pull/7", "--unattended"]).stdout);
     assert.equal(d.artifact.action, "local");
