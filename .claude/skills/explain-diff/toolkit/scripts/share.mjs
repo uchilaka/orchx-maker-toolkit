@@ -9,16 +9,17 @@
 //                                               print the page key for a target
 //   share.mjs mermaid <page.html>               inline the diagram runtime, in place
 //   share.mjs decide [<target>] [--unattended]  print, as one JSON line, whether the page may be
-//                                               published: {action: ask|auto|local, reason?, warning?}.
+//                                               published: {action: ask|local, reason?, warning?}.
 //                                               <target> is a PR number or URL, a branch, A..B, a
 //                                               sha, or absent for the working tree. Exits 0
 //                                               whatever the decision. For a PR it adds `artifact`,
 //                                               the same shape, for the `artifact` command.
-//   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head SHA] [--unattended]
+//   share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head SHA] [--accept-warning] [--unattended]
 //                                               re-check the page and the publish gates, push the
 //                                               page to the Pages repo and comment its URL on the
 //                                               PR. Prints `published <url>` or `local <path>:
-//                                               <reason>`. Never prompts: the overlay asks first.
+//                                               <reason>`. Never prompts: the overlay asks first,
+//                                               and the warning stops it until --accept-warning.
 //   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--accept-warning] [--unattended]
 //                                               draw the page's diagrams into a copy and attach it
 //                                               to the PR with gh pr-artifact, tied to the commit
@@ -249,11 +250,10 @@ export async function loadMermaid() {
 const isPublic = (r) => String(r.visibility).toLowerCase() === 'public';
 const isSecurity = (label) => /security/i.test(label);
 
-// facts: {repos: [{visibility}], checked: [slug] (the repos gh was asked about), uncommitted, unpushed, isDraft, labels, unattended,
-// pagesRepoExists}, and for artifactDecision {target, prFound, ownPr (the signed-in user
-// opened it), hasArtifactExtension}. `head` is the sha the target is at now. `repos` is the base repo, plus the head repo for a fork PR.
-// `labels` null/undefined means the lookup failed (a non-PR target has none, and
-// gatherFacts gives it []).
+// facts: {repos: [{visibility}], checked: [slug] (the repos gh was asked about), uncommitted, unpushed, isDraft, labels, ownPr (the signed-in user
+// opened the PR), unattended}, and for artifactDecision {target, prFound, hasArtifactExtension}. `head` is the sha the target is at now. `repos` is the base repo, plus the head repo for a fork PR.
+// `labels` null/undefined means the lookup failed. A target that isn't a PR takes isDraft,
+// labels and ownPr from the PRs its commit is in, and has none of them to warn about when it's in none.
 //
 // The never-publish gates come first, in a fixed order, and the first to fail
 // wins, so the reason is always the most fundamental one. They apply attended
@@ -271,24 +271,17 @@ export function publishDecision(facts) {
   if (facts.uncommitted) return local('The working tree has uncommitted changes the page would describe; commit them first.');
   if (facts.unpushed) return local("The commits aren't on a remote yet; push them first.");
 
-  const labelsKnown = Array.isArray(facts.labels);
-  const security = labelsKnown && facts.labels.some(isSecurity);
-  if (facts.unattended) {
-    // Unattended has no one to catch a surprise, so anything doubtful keeps the
-    // page local, and the Pages repo is never created behind anyone's back.
-    if (!labelsKnown) return local("The PR's labels couldn't be checked, so it can't be ruled out as a security fix; the page stays local.");
-    if (security) return local('The PR has a security label, so the page stays local.');
-    if (!facts.pagesRepoExists) return local("The Pages repo doesn't exist, and an unattended run never creates it.");
-    return { action: 'auto' };
-  }
-  // A draft alone doesn't block even unattended; attended, it only earns a warning.
-  const warn = [];
-  if (!labelsKnown) warn.push("the PR's labels couldn't be checked, so it may be a draft or carry a security label");
+  if (facts.unattended) return local('An unattended run never publishes a page: it would be public at once, with nobody to accept the warning.');
+
+  // Being public is itself worth a warning: the page can quote what only its author could read.
+  const warn = ['anyone could read the page, including anything it took from tickets, plans or review notes'];
+  if (!facts.ownPr) warn.push("the PR is someone else's");
+  if (!Array.isArray(facts.labels)) warn.push("the PR's labels couldn't be checked, so it may be a draft or carry a security label");
   else {
     if (facts.isDraft) warn.push('the PR is a draft');
-    if (security) warn.push('the PR has a security label');
+    if (facts.labels.some(isSecurity)) warn.push('the PR has a security label');
   }
-  return warn.length ? { action: 'ask', warning: `Publishing makes the page public: ${warn.join(' and ')}.` } : { action: 'ask' };
+  return { action: 'ask', warning: `Publishing makes the page public: ${warn.join('; ')}.` };
 }
 
 // Whether a PR's page may be attached to the PR itself. Unlike Pages, that needs no
@@ -345,8 +338,8 @@ async function remoteFor(git, slug) {
   return null;
 }
 
-export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('git'), pagesRepo } = {}) {
-  const foreign = (host) => ({ target, repos: [], checked: [], foreignHost: host, uncommitted: false, unpushed: false, isDraft: false, labels: [], pagesRepoExists: false });
+export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('git') } = {}) {
+  const foreign = (host) => ({ target, repos: [], checked: [], foreignHost: host, uncommitted: false, unpushed: false, isDraft: false, labels: [], ownPr: true });
   // Ask nothing: every gh call would go to the default host, not this one.
   if (target.host && target.host !== 'github.com') return foreign(target.host);
   const visibilityOf = async (slug) => {
@@ -392,6 +385,17 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
     const ref = headRef(target);
     const r = await git(['rev-parse', ref]);
     sha = r.code === 0 ? r.stdout.trim() || null : null;
+    // The commit may be in a PR that says "security" or "draft", so ask GitHub for its PRs
+    // and keep every warning any of them has. Only the tip is asked about: a label on a PR
+    // that holds just an earlier commit of the range isn't seen.
+    const prs = ghSlug && sha ? parseJson(await gh(['api', `repos/${ghSlug}/commits/${sha}/pulls?per_page=100`])) : null;
+    ownPr = true;
+    if (!Array.isArray(prs)) labels = null;
+    else {
+      isDraft = prs.some((p) => p.state === 'open' && p.draft);
+      labels = prs.flatMap((p) => p.labels.map((l) => l.name));
+      for (const p of prs) if (p.user?.login !== await viewer()) ownPr = false;
+    }
   }
 
   // "Not on a remote" means no remote-tracking ref contains the commit. An unknown
@@ -414,14 +418,7 @@ export async function gatherFacts(target, { gh = spawner('gh'), git = spawner('g
   // irrelevant to a PR, branch, range or commit, which are all committed.
   const uncommitted = target.kind === 'worktree' && (await git(['status', '--porcelain'])).stdout.trim() !== '';
 
-  let pagesRepoExists = false;
-  if (!pagesRepo) {
-    const login = await viewer();
-    if (login) pagesRepo = `${login}/explainers`;
-  }
-  if (pagesRepo) pagesRepoExists = (await gh(['repo', 'view', pagesRepo])).code === 0;
-
-  return { target, repos, checked, uncommitted, unpushed, isDraft, labels, pagesRepoExists, prFound, ownPr, hasArtifactExtension, head: sha };
+  return { target, repos, checked, uncommitted, unpushed, isDraft, labels, prFound, ownPr, hasArtifactExtension, head: sha };
 }
 
 // ---- Pages repo: config, push, PR comment ---------------------------------
@@ -567,13 +564,16 @@ const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 // A page about an older commit would pass for a description of what's there now.
 const stalePage = (head, now) => `the page explains ${short(head)}, but the PR is now at ${short(now)}. Explain it again first.`;
 
+// Worked out again by both commands, since a label or the repo's visibility may have
+// changed since `decide`, or nobody ran it.
+const notAccepted = (warning) => `${warning} Show the user this, and pass --accept-warning only if they still say yes.`;
+
 async function publish(args, gh = spawner('gh')) {
   const valueFlags = ['--owner', '--repo', '--key', '--pr', '--target', '--head'];
-  const unattended = args.includes('--unattended');
   const [page, ...extra] = positional(args, valueFlags);
   const [owner, repo, key, pr, head] = ['owner', 'repo', 'key', 'pr', 'head'].map((n) => flag(args, n));
   if (!page || extra.length || !owner || !repo || !key || (pr !== undefined && !/^\d+$/.test(pr))) {
-    console.error('usage: share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head <full sha>, required for a PR] [--unattended]');
+    console.error('usage: share.mjs publish <page.html> --owner O --repo R --key K [--pr N] [--target T] [--head <full sha>, required for a PR] [--accept-warning] [--unattended]');
     return 2;
   }
   segment('owner', owner); segment('repo', repo); segment('key', key);
@@ -599,14 +599,9 @@ async function publish(args, gh = spawner('gh')) {
   }
   // A bare PR number would make gh look in the current directory's repo.
   if (target.kind === 'pr' && !target.repo) target.repo = `${owner}/${repo}`;
-  const facts = await gatherFacts(target, { gh, pagesRepo });
-  const decision = publishDecision({ ...facts, unattended });
-  // Attended, the overlay has already asked, so `ask` is a yes. Unattended has
-  // no one to ask, so only `auto` goes through.
-  if (decision.action === 'local' || (unattended && decision.action !== 'auto')) {
-    console.log(`local ${page}: ${decision.reason ?? 'an unattended run publishes only when nothing needs a decision.'}`);
-    return 0;
-  }
+  const facts = await gatherFacts(target, { gh });
+  const decision = publishDecision({ ...facts, unattended: args.includes('--unattended') });
+  if (decision.action === 'local') return refuse(decision.reason);
 
   // The gates vouch for the repos gh was asked about. The page goes to
   // <owner>/<repo>, so that must be one of them, or a public target could stand in
@@ -614,6 +609,7 @@ async function publish(args, gh = spawner('gh')) {
   if (!facts.checked.some((c) => c.toLowerCase() === `${owner}/${repo}`.toLowerCase())) {
     return refuse(`the gates checked ${facts.checked.join(', ') || 'no repo'}, not ${owner}/${repo}, so the page stays local.`);
   }
+  if (!args.includes('--accept-warning')) return refuse(notAccepted(decision.warning));
   if (target.kind === 'pr' && facts.head !== head) return refuse(stalePage(head, facts.head));
   const url = pagesUrl(pagesRepo, owner, repo, key);
   const clone = syncPagesClone(pagesRepo);
@@ -659,9 +655,7 @@ async function attach(args, gh = spawner('gh')) {
   if (decision.action === 'local') return refuse(decision.reason);
   // The gates vouch for the repo in the PR's own URL, so that must be the one named here.
   if (!facts.checked.some((c) => c.toLowerCase() === slug.toLowerCase())) return refuse(`the gates checked ${facts.checked.join(', ') || 'no repo'}, not ${slug}.`);
-  // Worked out again here, since a label or the repo's visibility may have changed since
-  // `decide`, or nobody ran it.
-  if (decision.warning && !args.includes('--accept-warning')) return refuse(`${decision.warning} Show the user this, and pass --accept-warning only if they still say yes.`);
+  if (decision.warning && !args.includes('--accept-warning')) return refuse(notAccepted(decision.warning));
   if (facts.head !== head) return refuse(stalePage(head, facts.head));
 
   const dir = mkdtempSync(join(tmpdir(), 'explain-diff-artifact-'));
@@ -808,7 +802,7 @@ async function main(argv) {
     if (rest.length > 1 || rest.some((a) => a.startsWith('--'))) { console.error('usage: share.mjs decide [<target>] [--unattended]'); return 2; }
     let target;
     try { target = parseTarget(rest[0]); } catch (e) { console.error(`decide: ${e.message}`); return 2; }
-    const facts = await gatherFacts(target, { pagesRepo: readConfig().pagesRepo ?? undefined });
+    const facts = await gatherFacts(target);
     const decision = publishDecision({ ...facts, unattended });
     if (target.kind === 'pr') decision.artifact = artifactDecision({ ...facts, unattended });
     console.log(JSON.stringify(decision));

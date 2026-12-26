@@ -144,7 +144,7 @@ After the local open, ask the toolkit whether the page may also leave this machi
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" decide <target>
 ```
 
-It prints one JSON line, `{"action": "ask" | "auto" | "local", "reason"?, "warning"?}`, and always exits 0. For a PR it also has `artifact`, an object of the same shape. **Offer one destination at a time.** Take the first of these that fits:
+It prints one JSON line, `{"action": "ask" | "local", "reason"?, "warning"?}`, and always exits 0. For a PR it also has `artifact`, an object of the same shape. **Offer one destination at a time.** Take the first of these that fits:
 
 1. **The user asked for a public link:** use the top-level `action` ("Publish to Pages" below).
 2. **`artifact.action` is `ask`:** offer to attach the page to the PR ("Attach to the PR" below), and ignore the top-level `action`. An artifact is seen by exactly the people who can see the PR, so this works on a private repo.
@@ -169,14 +169,15 @@ GitHub runs an artifact's own scripts but loads nothing from outside, so the scr
 Act on the top-level `action`:
 
 - **`local`:** tell the user `reason` in one line, and don't offer to publish. A private repo, uncommitted work or unpushed commits are decided for them, and asking would only invite a yes the script would refuse anyway.
-- **`ask`:** ask exactly one question, "Also publish to `<url>`?", where `<url>` is `https://<pages-owner, lowercased>.github.io/<pages-name>/<owner>/<repo>/<key>.html` (the Pages repo is `explain-diff.pages_repo` in `~/.config/orchx-maker/config.yml`, default `<your gh login>/explainers`). If the JSON has a `warning`, say it first, in the same message. Publishing makes the page public, so don't publish on anything short of a yes.
-- **`auto`:** only an unattended run gets this, and the attended flow has nothing to ask. Go to the command below.
+- **`ask`:** say the JSON's `warning` first, and name anything on the page that came from a ticket, a plan or a review note, so the user can have it taken out. In the same message, ask exactly one question, "Also publish to `<url>`?", where `<url>` is `https://<pages-owner, lowercased>.github.io/<pages-name>/<owner>/<repo>/<key>.html` (the Pages repo is `explain-diff.pages_repo` in `~/.config/orchx-maker/config.yml`, default `<your gh login>/explainers`). Publishing makes the page public, so don't publish on anything short of a yes.
 
 On a yes, publish:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n> --head <headRefOid>]
+node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" publish <page.html> --owner <owner> --repo <repo> --key <key> --target <target> [--pr <n> --head <headRefOid>] --accept-warning
 ```
+
+Pass `--accept-warning` only when you showed the user the warning and they said yes to it, as for attaching. An unattended run never publishes: the page would be public with nobody to accept that.
 
 For a PR target, `--head` is the full sha the collector printed in Step 2, as for attaching: the script refuses a page about an older commit.
 

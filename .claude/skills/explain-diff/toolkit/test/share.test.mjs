@@ -308,7 +308,7 @@ describe("publishDecision", () => {
   const PUBLIC = [{ visibility: "public" }];
   const facts = (over = {}) => ({
     target: { kind: "pr", number: 5 }, repos: PUBLIC, uncommitted: false, unpushed: false,
-    isDraft: false, labels: [], unattended: false, pagesRepoExists: true, ...over,
+    isDraft: false, labels: [], ownPr: true, unattended: false, ...over,
   });
   const decide = (over) => publishDecision(facts(over));
 
@@ -336,10 +336,16 @@ describe("publishDecision", () => {
   test("visibility is matched case-insensitively (gh prints PUBLIC)", () => {
     assert.equal(decide({ repos: [{ visibility: "PUBLIC" }] }).action, "ask");
   });
-  test("attended public PR asks, with no warning", () => {
+  test("even a clean PR warns that the page goes public, private notes included", () => {
     const d = decide({});
     assert.equal(d.action, "ask");
-    assert.equal(d.warning, undefined);
+    assert.match(d.warning, /public.*tickets, plans or review notes/);
+    assert.doesNotMatch(d.warning, /draft|security|someone else/i);
+  });
+  test("someone else's PR is asked about with a warning", () => {
+    const d = decide({ ownPr: false });
+    assert.equal(d.action, "ask");
+    assert.match(d.warning, /someone else's/);
   });
   test("attended draft + security label asks and warns about both", () => {
     const d = decide({ isDraft: true, labels: ["Security-Fix"] });
@@ -365,29 +371,10 @@ describe("publishDecision", () => {
       assert.match(d.warning, /security/i);
     }
   });
-  test("unattended public publishes", () => {
-    assert.deepEqual(decide({ unattended: true }), { action: "auto" });
-  });
-  test("unattended with a security label stays local", () => {
-    const d = decide({ unattended: true, labels: ["Security-Fix"] });
+  test("an unattended run never publishes, however clean the PR is", () => {
+    const d = decide({ unattended: true });
     assert.equal(d.action, "local");
-    assert.match(d.reason, /security/i);
-  });
-  test("unattended draft alone still publishes", () => {
-    assert.equal(decide({ unattended: true, isDraft: true }).action, "auto");
-  });
-  test("unattended with a failed label lookup stays local", () => {
-    const d = decide({ unattended: true, labels: null });
-    assert.equal(d.action, "local");
-    assert.match(d.reason, /label/i);
-  });
-  test("unattended without a pages repo stays local, never creating it", () => {
-    const d = decide({ unattended: true, pagesRepoExists: false });
-    assert.equal(d.action, "local");
-    assert.match(d.reason, /explainers|pages repo/i);
-  });
-  test("attended without a pages repo still asks (the publish step offers to create it)", () => {
-    assert.equal(decide({ pagesRepoExists: false }).action, "ask");
+    assert.match(d.reason, /unattended run never publishes/);
   });
 });
 
@@ -415,7 +402,7 @@ describe("gatherFacts", () => {
   const ORIGIN = ["remote -v", { stdout: "origin\thttps://github.com/acme/app.git (fetch)\norigin\thttps://github.com/acme/app.git (push)\n" }];
   const base = (extra = []) => [
     ["api user", { stdout: "me\n" }],
-    ["repo view me/explainers", {}],
+    ["api repos/acme/app/commits/", { stdout: "[]" }],
     ["repo view acme/app --json visibility", vis("PUBLIC")],
     ...extra,
   ];
@@ -429,7 +416,6 @@ describe("gatherFacts", () => {
     assert.deepEqual(f.labels, ["Security-Fix"]);
     assert.equal(f.unpushed, false);
     assert.equal(f.uncommitted, false);
-    assert.equal(f.pagesRepoExists, true);
   });
   test("a URL target passes --repo to gh pr view; a bare number does not", async () => {
     const git = stub([["branch -r --contains", { stdout: "origin/x" }]]);
@@ -551,13 +537,38 @@ describe("gatherFacts", () => {
     assert.equal(d.action, "local");
     assert.match(d.reason, /ghe\.corp\.example/);
   });
-  test("pagesRepo override and a missing pages repo", async () => {
-    const gh = stub([["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")]]);
-    const git = stub([ORIGIN, ["rev-parse abc1234", { stdout: "abc1234\n" }], ["branch -r --contains", { stdout: "o/x" }]]);
-    const f = await gatherFacts({ kind: "commit", sha: "abc1234" }, { gh, git, pagesRepo: "o/pages" });
-    assert.equal(f.pagesRepoExists, false);
-    assert.ok(gh.calls.includes("repo view o/pages"));
-    assert.ok(!gh.calls.some((c) => c.startsWith("api user")));
+  // A branch, range or commit can belong to a PR too, and its warnings have to follow it.
+  const committed = async (pulls, target = { kind: "branch", branch: "feat" }) => {
+    const gh = stub([
+      ["repo view --json nameWithOwner,visibility", ghvis("PUBLIC")], ["api user", { stdout: "me\n" }],
+      ["api repos/acme/app/commits/f00d/pulls", pulls],
+    ]);
+    const git = stub([ORIGIN, ["rev-parse", { stdout: "f00d\n" }], ["branch -r --contains", { stdout: "origin/feat" }]]);
+    return gatherFacts(target, { gh, git });
+  };
+  const pull = (over = {}) => ({ state: "open", draft: false, user: { login: "me" }, labels: [], ...over });
+  const pulls = (...list) => ({ stdout: JSON.stringify(list) });
+  test("a branch, range or commit takes the labels of the PR its commit is in", async () => {
+    for (const target of [{ kind: "branch", branch: "feat" }, { kind: "range", from: "a", to: "feat" }, { kind: "commit", sha: "f00d" }]) {
+      const f = await committed(pulls(pull({ labels: [{ name: "security" }] })), target);
+      assert.deepEqual(f.labels, ["security"], target.kind);
+      assert.match(publishDecision(f).warning, /security label/, target.kind);
+    }
+  });
+  test("a commit in several PRs takes every warning any of them has", async () => {
+    const f = await committed(pulls(pull(), pull({ draft: true }), pull({ user: { login: "someone" }, labels: [{ name: "Security-Fix" }] })));
+    assert.deepEqual([f.isDraft, f.ownPr, f.labels], [true, false, ["Security-Fix"]]);
+  });
+  test("a commit in no PR has no labels and nobody else's PR", async () => {
+    const f = await committed(pulls());
+    assert.deepEqual([f.isDraft, f.ownPr, f.labels], [false, true, []]);
+  });
+  test("a failed or unreadable PR lookup leaves the labels unknown, not empty", async () => {
+    for (const answer of [{ code: 1 }, { stdout: "nonsense" }, { stdout: '{"message":"x"}' }]) {
+      const f = await committed(answer);
+      assert.equal(f.labels, null);
+      assert.match(publishDecision(f).warning, /labels couldn't be checked/);
+    }
   });
 });
 
@@ -622,7 +633,7 @@ const has = (...w) => w.every((x, i) => a[i] === x);
 if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
 else if (has("pr", "view") && a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
-else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
+else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: "Octo" }, headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
 else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;
@@ -651,7 +662,7 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     const show = (p) => git(["show", `main:${p}`], remote).stdout;
     return { root, remote, state, config, page, run, calls, files, show };
   };
-  const PUB = (t, extra = []) => ["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", "--pr", "7", "--head", HEAD, ...extra];
+  const PUB = (t, extra = []) => ["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", "--pr", "7", "--head", HEAD, "--accept-warning", ...extra];
   const URL = "https://octo.github.io/explainers/acme/app/pr-7-summary.html";
   const commentCalls = (t) => t.calls().filter((c) => c[0] === "pr" && c[1] === "comment");
 
@@ -747,21 +758,21 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     git(["add", "stray.txt"], clone);
     git(["commit", "-m", "stray local commit"], clone);
     writeFileSync(join(clone, "untracked.txt"), "y");
-    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-expert", "--pr", "7", "--head", HEAD]).status, 0);
+    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-expert", "--pr", "7", "--head", HEAD, "--accept-warning"]).status, 0);
     assert.deepEqual(t.files().sort(), ["acme/app/pr-7-expert.html", "acme/app/pr-7-summary.html"].sort());
     assert.ok(!git(["log", "--format=%s", "main"], t.remote).stdout.includes("stray"));
     assert.ok(!existsSync(join(clone, "untracked.txt")));
   });
   test("publish refuses when the gated repo is not the owner/repo it publishes to", () => {
     const t = setup();
-    const r = t.run(["publish", t.page, "--owner", "corp", "--repo", "secret", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD]);
+    const r = t.run(["publish", t.page, "--owner", "corp", "--repo", "secret", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD, "--accept-warning"]);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^local .*acme\/app, not corp\/secret/);
     assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
   });
   test("the owner/repo comparison ignores case", () => {
     const t = setup();
-    assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD]).stdout, /^published /);
+    assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD, "--accept-warning"]).stdout, /^published /);
   });
   test("publish refuses --pr N with a non-PR target, and comments nothing", () => {
     const t = setup();
@@ -833,13 +844,11 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     writeFileSync(t.config, "explain-diff:\n  pages_repo: Acme-Docs/site\n");
     const r = t.run(PUB(t));
     assert.equal(r.stdout.trim(), "published https://acme-docs.github.io/site/acme/app/pr-7-summary.html");
-    assert.ok(t.calls().some((c) => c[0] === "repo" && c[1] === "view" && c[2] === "Acme-Docs/site"));
   });
   test("no config means <gh-user>/explainers", () => {
     const t = setup();
     assert.ok(!existsSync(t.config));
-    t.run(PUB(t));
-    assert.ok(t.calls().some((c) => c[0] === "repo" && c[1] === "view" && c[2] === "Octo/explainers" && !c.includes("--json")));
+    assert.equal(t.run(PUB(t)).stdout.trim(), "published https://octo.github.io/explainers/acme/app/pr-7-summary.html");
   });
   test("a failing comment still exits 0 with the URL, and warns on stderr", () => {
     const t = setup();
@@ -867,26 +876,28 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
   });
   test("--target overrides the PR the gates are checked against", () => {
     const t = setup();
-    const r = t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--target", "9", "--head", HEAD]);
+    const r = t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--target", "9", "--head", HEAD, "--accept-warning"]);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(t.calls().some((c) => c[0] === "pr" && c[1] === "view" && c[2] === "9"));
   });
-  test("attended accepts ask (a draft PR's warning); unattended accepts only auto", () => {
+  test("a warning stops the publish until the caller says it was accepted", () => {
     const t = setup();
-    // security label: attended asks (the overlay already did), unattended stays local.
     const env = { FAKE_GH_LABELS: JSON.stringify([{ name: "security" }]) };
-    const un = t.run(PUB(t, ["--unattended"]), env);
-    assert.equal(un.status, 0, un.stderr);
-    assert.match(un.stdout, /^local /);
-    assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
-    const at = t.run(PUB(t), env);
-    assert.match(at.stdout, /^published /);
+    const r = t.run(PUB(t).filter((a) => a !== "--accept-warning"), env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*security label.*--accept-warning/);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(commentCalls(t), []);
+    assert.match(t.run(PUB(t), env).stdout, /^published /);
   });
-  test("unattended publishes when the decision is auto", () => {
+  test("an unattended run never publishes, whatever was accepted", () => {
     const t = setup();
     const r = t.run(PUB(t, ["--unattended"]));
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^published /);
+    assert.match(r.stdout, /^local .*unattended/);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(commentCalls(t), []);
+    assert.equal(JSON.parse(t.run(["decide", "https://github.com/acme/app/pull/7", "--unattended"]).stdout).action, "local");
   });
   test("publish rejects bad usage and an unsafe key", () => {
     const t = setup();
