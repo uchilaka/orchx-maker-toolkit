@@ -632,12 +632,14 @@ const e = process.env, out = (v) => { process.stdout.write(typeof v === "string"
 const has = (...w) => w.every((x, i) => a[i] === x);
 if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
 else if (has("pr", "view") && a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exitCode = 1;
+else if (has("pr", "view") && a.includes("comments") && e.FAKE_GH_COMMENTS_FAIL) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
 else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: "Octo" }, headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
 else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;
 else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0;
+else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 1 : 0;
 `;
   const setup = () => {
     const root = tmp();
@@ -903,6 +905,140 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     const t = setup();
     assert.equal(t.run(["publish", t.page, "--owner", "acme"]).status, 2);
     assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "../x"]).status, 1);
+  });
+
+  const UNPUB = (extra = ["--pr", "7"]) => ["unpublish", "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", ...extra];
+  const commentUrl = (id) => `https://github.com/acme/app/pull/7#issuecomment-${id}`;
+  // One comment as `gh pr view --json comments` gives it; by default the one publish wrote.
+  const comment = (id, over = {}) => ({ id: `IC_${id}`, url: commentUrl(id), viewerDidAuthor: true, body: `Explainer page for this PR: ${URL}`, ...over });
+  const withComments = (...list) => ({ FAKE_GH_COMMENTS: JSON.stringify(list) });
+  const deletions = (t) => t.calls().filter((c) => c.includes("DELETE"));
+  const DELETE_55 = ["api", "-X", "DELETE", "repos/acme/app/issues/comments/55"];
+  const commitCount = (t) => git(["rev-list", "--count", "main"], t.remote).stdout.trim();
+  // A Pages repo that already holds the page and one other.
+  const published = () => {
+    const t = setup();
+    for (const key of ["pr-7-summary", "pr-7-expert"]) assert.equal(t.run(PUB(t).map((a) => (a === "pr-7-summary" ? key : a))).status, 0);
+    return t;
+  };
+
+  test("unpublish removes only that page, in a new commit on top of the old ones", () => {
+    const t = published();
+    const before = git(["rev-parse", "main"], t.remote).stdout.trim();
+    const r = t.run(UNPUB([]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.split("\n")[0], `unpublished ${URL}`);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+    assert.equal(git(["rev-parse", "main^"], t.remote).stdout.trim(), before);
+    assert.deepEqual(deletions(t), []);
+  });
+  test("unpublish says the content is still in git history and a secret has to be rotated", () => {
+    const r = published().run(UNPUB());
+    assert.match(r.stdout, /still in Octo\/explainers's git history/);
+    assert.match(r.stdout, /cached/);
+    assert.match(r.stdout, /rotate/);
+  });
+  test("unpublish deletes the explainer comment the user wrote, and no other", () => {
+    const t = published();
+    const r = t.run(UNPUB(), withComments(
+      comment(51, { body: "LGTM" }),
+      comment(52, { body: `Explainer page for this PR: ${URL.replace("summary", "expert")}` }),
+      comment(53, { body: `Explainer page for this PR: ${URL}.html` }),
+      comment(55),
+    ));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(deletions(t), [DELETE_55]);
+    assert.match(r.stdout, /deleted the comment/);
+  });
+  test("unpublish keeps someone else's comment, or one that says more, and names it", () => {
+    for (const over of [{ viewerDidAuthor: false }, { viewerDidAuthor: undefined }, { body: `The page at ${URL} leaked a key; taking it down.` }]) {
+      const t = published();
+      const r = t.run(UNPUB(), withComments(comment(55, over)));
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+      assert.deepEqual(deletions(t), []);
+      assert.ok(r.stderr.includes(commentUrl(55)), r.stderr);
+    }
+  });
+  test("unpublish works when the source repo is private or its visibility is unknown", () => {
+    for (const visibility of ["PRIVATE", ""]) {
+      const t = published();
+      const r = t.run(UNPUB(), { FAKE_GH_VISIBILITY: visibility, ...withComments(comment(55)) });
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+      assert.deepEqual(deletions(t), [DELETE_55]);
+    }
+  });
+  test("unpublish again is not an error, pushes nothing, and still deletes a leftover comment", () => {
+    const t = published();
+    assert.equal(t.run(UNPUB([])).status, 0);
+    const commits = commitCount(t);
+    const r = t.run(UNPUB(), withComments(comment(55)));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^no page at https:/);
+    assert.ok(r.stdout.includes(URL));
+    assert.equal(commitCount(t), commits);
+    assert.deepEqual(deletions(t), [DELETE_55]);
+  });
+  test("unpublish on a Pages repo with no commits yet is not an error", () => {
+    const t = setup();
+    const r = t.run(UNPUB());
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^no page at /);
+    assert.deepEqual(t.files(), []);
+  });
+  test("a comment unpublish can't delete still exits 0, and stderr has its link", () => {
+    const t = published();
+    const r = t.run(UNPUB(), { FAKE_GH_DELETE_FAIL: "1", ...withComments(comment(55)) });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /^unpublished /);
+    assert.doesNotMatch(r.stdout, /deleted the comment/);
+    assert.match(r.stderr, /could not delete/);
+    assert.ok(r.stderr.includes(commentUrl(55)), r.stderr);
+  });
+  test("comments unpublish can't read still exit 0, and stderr links the PR", () => {
+    const t = published();
+    const r = t.run(UNPUB(), { FAKE_GH_COMMENTS_FAIL: "1" });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /^unpublished /);
+    assert.match(r.stderr, /could not read/);
+    assert.ok(r.stderr.includes("https://github.com/acme/app/pull/7"), r.stderr);
+  });
+  test("a failed push fails unpublish, and the comment stays", () => {
+    const t = published();
+    writeFileSync(join(t.remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(t.remote, "hooks", "pre-receive"), 0o755);
+    const r = t.run(UNPUB(), withComments(comment(55)));
+    assert.equal(r.status, 1);
+    assert.doesNotMatch(r.stdout, /unpublished/);
+    assert.match(r.stderr, /git push failed/);
+    assert.deepEqual(deletions(t), []);
+  });
+  test("unpublish takes the key literally, never as a pattern", () => {
+    const t = published();
+    const r = t.run(["unpublish", "--owner", "acme", "--repo", "app", "--key", "*"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(t.files().length, 2);
+  });
+  test("unpublish refuses unattended, and touches nothing", () => {
+    const t = published();
+    const r = t.run(UNPUB(["--pr", "7", "--unattended"]), withComments(comment(55)));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /unattended/);
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+  test("unpublish rejects bad usage and an unsafe key", () => {
+    const t = published();
+    for (const bad of [["unpublish", "--owner", "acme"], UNPUB(["--pr", "x"]), UNPUB(["page.html"])]) {
+      const r = t.run(bad);
+      assert.equal(r.status, 2, bad.join(" "));
+      assert.match(r.stderr, /usage: share\.mjs unpublish/);
+    }
+    const r = t.run(["unpublish", "--owner", "acme", "--repo", "app", "--key", "../x"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /unsafe key/);
+    assert.equal(t.files().length, 2);
   });
 
   test("setup-pages refuses unattended and creates nothing", () => {
