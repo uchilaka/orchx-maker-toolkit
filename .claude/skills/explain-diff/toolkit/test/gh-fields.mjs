@@ -1,0 +1,4 @@
+// Every field `gh pr view --json` accepts (gh 2.106.1). gh fails the whole call on any
+// other name, so the fakes do too: one that answered an invented field hid a real bug.
+export const GH_PR_FIELDS = "additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url".split(" ");
+export const unknownFields = (args) => (args[args.indexOf("--json") + 1] ?? "").split(",").filter((f) => !GH_PR_FIELDS.includes(f));

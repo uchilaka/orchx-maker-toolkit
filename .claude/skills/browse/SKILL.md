@@ -17,6 +17,7 @@ The markdown preview server lives at `${CLAUDE_SKILL_DIR}/serve-md.mjs`. It:
 - Pushes live reload via Server-Sent Events — any saved `.md` change refreshes the browser
 - No npm install — runs with plain `node`; Tailwind loads from its Play CDN, so pages render unstyled offline
 - Shows markdown as text first: raw HTML in a document renders as literal text, and links keep only `http`, `https`, `mailto` and relative targets. A plan can quote a hostile issue body, and a script on the preview port could read every served file
+- Serves `.html`/`.htm` files as-is, in a folder or as the single target, with `Content-Security-Policy: sandbox allow-scripts`. The page's own scripts run, but the sandbox gives it an opaque origin, so they cannot fetch or read the other files the server serves. Not listed in the card index; reach one by its URL
 
 ## Artifact Sources
 
