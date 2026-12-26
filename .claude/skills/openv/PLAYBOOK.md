@@ -56,22 +56,26 @@ A profile is a dotenv file of variable names and `pass://` references. It holds 
    $EDITOR ~/.config/openv/vaults
    ```
 
-2. Create the profile: `~/.config/openv/global/<env>.env` to use it from anywhere, or `~/.config/openv/<project>/<env>.env` for one repo and all its worktrees, where `<project>` is the main checkout's directory name.
-
-   ```dotenv
-   OPENROUTER_API_KEY=pass://<share-id>/<item-id>/API Key
-   LOG_LEVEL=debug
-   ```
-
-   Use share and item IDs rather than names, and no `export ` prefix. `openv items` prints each item's `pass://<share-id>/<item-id>` without values, and `openv items --fields <vault>/<title>` its field names, so it's safe to run in an agent session.
-
-3. Check it parsed the way you meant:
+2. Create the profile with `openv profile add`, one variable per call. It looks up the share and item IDs, checks the field exists, and writes the file with a comment naming the vault, item and field, mode 0600:
 
    ```bash
-   openv status
+   openv items                                      # titles and their pass:// refs, no values
+   openv items --fields "Platform Monorepo/OpenRouter GVS5H"   # field names and types, no values
+   openv profile add gvs5h --var OPENROUTER_API_KEY \
+     --ref "Platform Monorepo/OpenRouter GVS5H/API Key" --global
    ```
 
-   References print in full, because they say where a secret lives, not what it is. Literals print as `(literal)`. Ignored lines and shell-sensitive variables (`PATH`, `LD_*` and the rest) are flagged.
+   `--global` writes `~/.config/openv/global/<name>.env`, usable anywhere; `--project` writes `~/.config/openv/<project>/<name>.env`, for one repo and its worktrees, where `<project>` is the main checkout's directory name. Run it again with another `--var` to add a variable; replacing one that's already set needs `--force`. All three commands print IDs, names and types only, so they're safe in an agent session: ask the agent to "add an openv profile" and it runs the same interview ([Add a profile](SKILL.md#add-a-profile)). You don't need to look IDs up in a separate terminal.
+
+   A literal (`LOG_LEVEL=debug`) has no command; add it to the file with your editor, as `KEY=value` with no `export ` prefix.
+
+3. Check that every variable resolves. This prints `set` or `unset` per variable, never a value:
+
+   ```bash
+   openv profile check <name>
+   ```
+
+   `openv status` shows how the file parsed: references print in full, because they say where a secret lives, not what it is. Literals print as `(literal)`. Ignored lines and shell-sensitive variables (`PATH`, `LD_*` and the rest) are flagged.
 
 **Is the project name unique?** Profiles are keyed by the directory name only, so two checkouts both called `api` share secrets. That's the one thing worth checking before you add a project profile for a repo you didn't write.
 
