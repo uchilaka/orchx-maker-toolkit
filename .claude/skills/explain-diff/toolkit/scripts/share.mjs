@@ -484,9 +484,15 @@ export function withNoindex(html) {
 // Runs git in the Pages clone. GIT_CEILING_DIRECTORIES keeps git's repo discovery
 // from walking up out of a broken clone into whatever checkout holds the state
 // dir: the sync below resets and cleans, and must never reach a parent repo.
+// The variables that name a repo are dropped too: git honors them over `-C` and
+// over discovery, so an inherited GIT_DIR would point every command here at
+// another repo, and `isOwnRepo` would pass.
+const REPO_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE'];
 const cloneEnv = (dir) => {
   const parent = dirname(dir);
-  return { ...process.env, GIT_CEILING_DIRECTORIES: existsSync(parent) ? realpathSync(parent) : parent };
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: existsSync(parent) ? realpathSync(parent) : parent };
+  for (const name of REPO_ENV) delete env[name];
+  return env;
 };
 const rawGit = (dir, args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: cloneEnv(dir) });
 // Throws with git's own message on failure.
@@ -509,7 +515,7 @@ function syncPagesClone(pagesRepo) {
   const fresh = () => {
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dirname(dir), { recursive: true });
-    const r = spawnSync('git', ['clone', remote, dir], { encoding: 'utf8' });
+    const r = spawnSync('git', ['clone', remote, dir], { encoding: 'utf8', env: cloneEnv(dir) });
     if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. If the Pages repo doesn't exist yet, run share.mjs setup-pages.`);
   };
   // Only a directory that is itself the root of its own repo is trusted. A bare

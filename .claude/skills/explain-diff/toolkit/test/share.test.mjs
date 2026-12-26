@@ -807,6 +807,33 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
       assert.deepEqual(t.files(), ["acme/app/pr-7-summary.html"]);
     });
   }
+  // git reads these from the environment and then acts on the repo they name, whatever -C says.
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"]) {
+    test(`an inherited ${name} never makes publish act on another repo`, () => {
+      const t = setup();
+      const sentinel = join(t.root, "sentinel");
+      mkdirSync(sentinel);
+      git(["init", "-b", "main"], sentinel);
+      git(["remote", "add", "origin", "https://example.invalid/sentinel.git"], sentinel);
+      writeFileSync(join(sentinel, "tracked.txt"), "t");
+      git(["add", "."], sentinel);
+      git(["commit", "-m", "init"], sentinel);
+      writeFileSync(join(sentinel, "untracked.txt"), "keep me");
+      const head = git(["rev-parse", "HEAD"], sentinel).stdout;
+      const value = { GIT_DIR: join(sentinel, ".git"), GIT_WORK_TREE: sentinel, GIT_INDEX_FILE: join(sentinel, ".git", "index"),
+        GIT_COMMON_DIR: join(sentinel, ".git"), GIT_OBJECT_DIRECTORY: join(sentinel, ".git", "objects"),
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: join(sentinel, ".git", "objects"), GIT_NAMESPACE: "other" }[name];
+      const r = t.run(PUB(t), { [name]: value });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^published /);
+      assert.equal(git(["remote", "get-url", "origin"], sentinel).stdout.trim(), "https://example.invalid/sentinel.git");
+      assert.equal(git(["rev-parse", "HEAD"], sentinel).stdout, head);
+      assert.equal(readFileSync(join(sentinel, "untracked.txt"), "utf8"), "keep me");
+      assert.equal(git(["status", "--porcelain"], sentinel).stdout.trim(), "?? untracked.txt");
+      assert.deepEqual(t.files(), ["acme/app/pr-7-summary.html"]);
+      assert.equal(git(["rev-list", "--count", "main"], t.remote).stdout.trim(), "1");
+    });
+  }
   test("publish refuses when --pr and a PR --target name different PRs", () => {
     const t = setup();
     const r = t.run(PUB(t, ["--target", "9"]));
