@@ -61,7 +61,7 @@ async function placeImages(notion, parent, uploads) {
   let cursor = null;
   const blocks = [];
   do {
-    const page = await notion.request('GET', `/blocks/${parent}/children?page_size=100${cursor ? `&start_cursor=${cursor}` : ''}`);
+    const page = await notion.request('GET', `/blocks/${parent}/children?page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`);
     blocks.push(...page.results);
     cursor = page.next_cursor;
   } while (cursor);
