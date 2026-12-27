@@ -4,7 +4,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync, chmodSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync, chmodSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -633,12 +633,14 @@ const e = process.env, out = (v) => { process.stdout.write(typeof v === "string"
 const has = (...w) => w.every((x, i) => a[i] === x);
 if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
 else if (has("pr", "view") && a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exitCode = 1;
+else if (has("pr", "view") && a.includes("comments") && e.FAKE_GH_COMMENTS_FAIL) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
 else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: "Octo" }, headRepository: { name: "app", nameWithOwner: e.FAKE_GH_FORK ? "fork/app" : "acme/app" }, isCrossRepository: Boolean(e.FAKE_GH_FORK), isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
 else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;
 else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0;
+else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 1 : 0;
 `;
   const setup = () => {
     const root = tmp();
@@ -977,6 +979,264 @@ else if (has("pr", "comment")) process.exitCode = e.FAKE_GH_COMMENT_FAIL ? 1 : 0
     const t = setup();
     assert.equal(t.run(["publish", t.page, "--owner", "acme"]).status, 2);
     assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "../x"]).status, 1);
+  });
+
+  const UNPUB = (extra = ["--pr", "7"]) => ["unpublish", "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", ...extra];
+  const commentUrl = (id) => `https://github.com/acme/app/pull/7#issuecomment-${id}`;
+  // One comment as `gh pr view --json comments` gives it; by default the one publish wrote.
+  const comment = (id, over = {}) => ({ id: `IC_${id}`, url: commentUrl(id), viewerDidAuthor: true, body: `Explainer page for this PR: ${URL}`, ...over });
+  const withComments = (...list) => ({ FAKE_GH_COMMENTS: JSON.stringify(list) });
+  const deletions = (t) => t.calls().filter((c) => c.includes("DELETE"));
+  const DELETE_55 = ["api", "-X", "DELETE", "repos/acme/app/issues/comments/55"];
+  const commitCount = (t) => git(["rev-list", "--count", "main"], t.remote).stdout.trim();
+  // A Pages repo that already holds the page and one other.
+  const published = () => {
+    const t = setup();
+    for (const key of ["pr-7-summary", "pr-7-expert"]) assert.equal(t.run(PUB(t).map((a) => (a === "pr-7-summary" ? key : a))).status, 0);
+    return t;
+  };
+
+  test("unpublish removes only that page, in a new commit on top of the old ones", () => {
+    const t = published();
+    const before = git(["rev-parse", "main"], t.remote).stdout.trim();
+    const r = t.run(UNPUB([]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.split("\n")[0], `unpublished ${URL}`);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+    assert.equal(git(["rev-parse", "main^"], t.remote).stdout.trim(), before);
+    assert.deepEqual(deletions(t), []);
+  });
+  test("unpublish says the content is still in git history and a secret has to be rotated", () => {
+    const r = published().run(UNPUB());
+    assert.match(r.stdout, /still in Octo\/explainers's git history/);
+    assert.match(r.stdout, /cached/);
+    assert.match(r.stdout, /rotate/);
+  });
+  test("unpublish deletes the explainer comment the user wrote, and no other", () => {
+    const t = published();
+    const r = t.run(UNPUB(), withComments(
+      comment(51, { body: "LGTM" }),
+      comment(52, { body: `Explainer page for this PR: ${URL.replace("summary", "expert")}` }),
+      comment(53, { body: `Explainer page for this PR: ${URL}.html` }),
+      comment(55),
+    ));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(deletions(t), [DELETE_55]);
+    assert.match(r.stdout, /deleted the comment/);
+    for (const id of [51, 52]) assert.ok(!r.stderr.includes(commentUrl(id)), r.stderr);
+    assert.ok(r.stderr.includes(commentUrl(53)), r.stderr);
+  });
+  test("unpublish keeps someone else's comment, or one that says more, and names it", () => {
+    for (const over of [{ viewerDidAuthor: false }, { viewerDidAuthor: undefined }, { body: `The page at ${URL} leaked a key; taking it down.` }]) {
+      const t = published();
+      const r = t.run(UNPUB(), withComments(comment(55, over)));
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+      assert.deepEqual(deletions(t), []);
+      assert.ok(r.stderr.includes(commentUrl(55)), r.stderr);
+    }
+  });
+  test("unpublish works when the source repo is private or its visibility is unknown", () => {
+    for (const visibility of ["PRIVATE", ""]) {
+      const t = published();
+      const r = t.run(UNPUB(), { FAKE_GH_VISIBILITY: visibility, ...withComments(comment(55)) });
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+      assert.deepEqual(deletions(t), [DELETE_55]);
+    }
+  });
+  test("unpublish again is not an error, pushes nothing, and still deletes a leftover comment", () => {
+    const t = published();
+    assert.equal(t.run(UNPUB([])).status, 0);
+    const commits = commitCount(t);
+    const r = t.run(UNPUB(), withComments(comment(55)));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^no page at https:/);
+    assert.ok(r.stdout.includes(URL));
+    assert.match(r.stdout, /rotate that secret/);
+    assert.equal(commitCount(t), commits);
+    assert.deepEqual(deletions(t), [DELETE_55]);
+  });
+  test("unpublish on a Pages repo with no commits yet is not an error", () => {
+    const t = setup();
+    const r = t.run(UNPUB());
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^no page at /);
+    assert.deepEqual(t.files(), []);
+  });
+  test("a comment unpublish can't delete still exits 0, and stderr has its link", () => {
+    const t = published();
+    const r = t.run(UNPUB(), { FAKE_GH_DELETE_FAIL: "1", ...withComments(comment(55)) });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /^unpublished /);
+    assert.doesNotMatch(r.stdout, /deleted the comment/);
+    assert.match(r.stderr, /could not delete/);
+    assert.ok(r.stderr.includes(commentUrl(55)), r.stderr);
+  });
+  test("comments unpublish can't read still exit 0, and stderr links the PR", () => {
+    const t = published();
+    const r = t.run(UNPUB(), { FAKE_GH_COMMENTS_FAIL: "1" });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /^unpublished /);
+    assert.match(r.stderr, /could not read/);
+    assert.ok(r.stderr.includes("https://github.com/acme/app/pull/7"), r.stderr);
+  });
+  test("a failed push fails unpublish, and the comment stays", () => {
+    const t = published();
+    writeFileSync(join(t.remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(t.remote, "hooks", "pre-receive"), 0o755);
+    const r = t.run(UNPUB(), withComments(comment(55)));
+    assert.equal(r.status, 1);
+    assert.doesNotMatch(r.stdout, /unpublished/);
+    assert.match(r.stderr, /git push failed/);
+    assert.deepEqual(deletions(t), []);
+    // The clone now holds a removal that was never pushed; the next run must not take it for done.
+    rmSync(join(t.remote, "hooks", "pre-receive"));
+    const again = t.run(UNPUB(), withComments(comment(55)));
+    assert.match(again.stdout, /^unpublished /, again.stderr);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+    assert.deepEqual(deletions(t), [DELETE_55]);
+  });
+  test("unpublish takes the key literally, never as a pattern", () => {
+    const t = published();
+    const r = t.run(["unpublish", "--owner", "acme", "--repo", "app", "--key", "*"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(t.files().length, 2);
+  });
+  test("unpublish stops when the page is up under another casing, and gives the command for it", () => {
+    const t = published();
+    const r = t.run(["unpublish", "--owner", "Acme", "--repo", "App", "--key", "PR-7-summary", "--pr", "7"], withComments(comment(55)));
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.ok(r.stderr.includes("share.mjs unpublish --owner acme --repo app --key pr-7-summary --pr 7"), r.stderr);
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+  test("unpublish that can't clone the Pages repo says the page may still be up, not to run setup-pages", () => {
+    const t = setup();
+    const gone = { EXPLAIN_DIFF_PAGES_REMOTE: join(t.root, "gone.git"), ...withComments(comment(55)) };
+    const r = t.run(UNPUB(), gone);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /couldn't clone/);
+    assert.ok(r.stderr.includes(`may still be up at ${URL}`), r.stderr);
+    assert.match(r.stderr, /pages_repo/);
+    assert.doesNotMatch(r.stderr, /setup-pages/);
+    assert.deepEqual(deletions(t), []);
+    assert.match(t.run(PUB(t), gone).stderr, /run share\.mjs setup-pages/);
+  });
+  test("unpublish refuses unattended, and touches nothing", () => {
+    const t = published();
+    const r = t.run(UNPUB(["--pr", "7", "--unattended"]), withComments(comment(55)));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /unattended/);
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+  test("unpublish rejects bad usage and an unsafe key", () => {
+    const t = published();
+    for (const bad of [["unpublish", "--owner", "acme"], UNPUB(["--pr", "x"]), UNPUB(["page.html"])]) {
+      const r = t.run(bad);
+      assert.equal(r.status, 2, bad.join(" "));
+      assert.match(r.stderr, /usage: share\.mjs unpublish/);
+    }
+    const r = t.run(["unpublish", "--owner", "acme", "--repo", "app", "--key", "../x"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /unsafe key/);
+    assert.equal(t.files().length, 2);
+  });
+
+  // The arguments of a run, under another casing of the owner.
+  const cased = (args) => args.map((a) => (a === "acme" ? "Acme" : a));
+  test("unpublish names a page whose spelling differs only in case, and touches nothing", () => {
+    const t = setup();
+    assert.equal(t.run(cased(PUB(t))).status, 0);
+    for (const args of [UNPUB(), cased(UNPUB()).map((a) => (a === "pr-7-summary" ? "PR-7-summary" : a))]) {
+      const r = t.run(args, withComments(comment(55)));
+      assert.equal(r.status, 1, r.stdout);
+      assert.doesNotMatch(r.stdout, /no page at|unpublished/);
+      assert.match(r.stderr, /differs only in upper and lower case: Acme\/app\/pr-7-summary\.html/);
+      assert.deepEqual(t.files(), ["Acme/app/pr-7-summary.html"]);
+      assert.deepEqual(deletions(t), []);
+    }
+  });
+  test("unpublish deletes the comment even when its link has another casing than the page", () => {
+    const t = setup();
+    assert.equal(t.run(cased(PUB(t))).status, 0);
+    const r = t.run(cased(UNPUB()), withComments(comment(55)));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(deletions(t), [["api", "-X", "DELETE", "repos/Acme/app/issues/comments/55"]]);
+  });
+
+  test("inherited git pathspec settings don't change which page unpublish removes", () => {
+    const t = published();
+    const r = t.run(UNPUB([]), { GIT_LITERAL_PATHSPECS: "1" });
+    assert.match(r.stdout, /^unpublished /, r.stderr);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+    const other = setup();
+    assert.equal(other.run(cased(PUB(other))).status, 0);
+    assert.equal(other.run(UNPUB([]), { GIT_ICASE_PATHSPECS: "1" }).status, 1);
+    assert.deepEqual(other.files(), ["Acme/app/pr-7-summary.html"]);
+  });
+
+  // Only fails on a disk that ignores case, such as macOS's, where the two are one file.
+  test("unpublish removes the right page when two differ only in case", () => {
+    const t = published();
+    const other = join(t.root, "other.html");
+    writeFileSync(other, "another page");
+    const sha = git(["hash-object", "-w", other], t.remote).stdout.trim();
+    git(["read-tree", "main"], t.remote);
+    git(["update-index", "--add", "--cacheinfo", `100644,${sha},Acme/app/pr-7-summary.html`], t.remote);
+    const tree = git(["write-tree"], t.remote).stdout.trim();
+    git(["update-ref", "refs/heads/main", git(["commit-tree", tree, "-p", "main", "-m", "both"], t.remote).stdout.trim()], t.remote);
+    assert.equal(t.files().length, 3);
+    const r = t.run(cased(UNPUB([])));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html", "acme/app/pr-7-summary.html"]);
+  });
+
+  test("unpublish refuses a flag it doesn't know, or --pr with no number, and touches nothing", () => {
+    const t = published();
+    for (const extra of [["--pr=7"], ["--unattended=true"], ["--force"], ["--pr"]]) {
+      const r = t.run(UNPUB(extra), withComments(comment(55)));
+      assert.equal(r.status, 2, extra.join(" "));
+      assert.match(r.stderr, /usage: share\.mjs unpublish/);
+    }
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+
+  test("unpublish refuses a flag as a value, and a key copied with its .html", () => {
+    const t = published();
+    for (const bad of [
+      ["unpublish", "--owner", "acme", "--repo", "app", "--key", "--pr", "7"],
+      ["unpublish", "--owner", "--repo", "app", "--key", "pr-7-summary"],
+      UNPUB().map((a) => (a === "pr-7-summary" ? "pr-7-summary.html" : a)),
+    ]) {
+      const r = t.run(bad, withComments(comment(55)));
+      assert.equal(r.status, 2, `${bad.join(" ")}: ${r.stdout}`);
+      assert.match(r.stderr, /usage: share\.mjs unpublish/);
+    }
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+
+  // `publish` comments again when it can't read the comments, so there can be two.
+  test("unpublish deletes every copy of its comment, line ending or not", () => {
+    const t = published();
+    const r = t.run(UNPUB(), withComments(comment(55), comment(56, { body: `Explainer page for this PR: ${URL}\r\n` })));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(deletions(t).map((c) => c.at(-1).split("/").at(-1)), ["55", "56"]);
+  });
+
+  test("unpublish fails, and claims nothing, when the Pages repo can't be cloned", () => {
+    const t = setup();
+    const r = t.run(UNPUB(), { EXPLAIN_DIFF_PAGES_REMOTE: join(t.root, "missing.git"), ...withComments(comment(55)) });
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /couldn't clone/);
+    assert.deepEqual(deletions(t), []);
   });
 
   test("setup-pages refuses unattended and creates nothing", () => {

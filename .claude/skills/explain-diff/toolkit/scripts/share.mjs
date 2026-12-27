@@ -25,6 +25,15 @@
 //                                               the warningId of the warning the user said yes to.
 //                                               An id for any other warning is refused, and the
 //                                               new warning shown with its id.
+//   share.mjs unpublish --owner O --repo R --key K [--pr N]
+//                                               take a page down: remove it from the Pages repo,
+//                                               push, then delete the comment `publish` left on
+//                                               PR N if the signed-in user wrote it and it says
+//                                               nothing else. Prints `unpublished <url>` or `no
+//                                               page at <url>`, or exits 1 with the command for
+//                                               a page that differs only in case. Asks
+//                                               none of the publish gates, and refuses unattended.
+//                                               The page stays in the Pages repo's git history.
 //   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--accept-warning ID] [--unattended]
 //                                               draw the page's diagrams into a copy and attach it
 //                                               to the PR with gh pr-artifact, tied to the commit
@@ -472,6 +481,9 @@ export const pagesUrl = (pagesRepo, owner, repo, key) => {
   return `https://${pagesOwner.toLowerCase()}.github.io/${pagesName}/${segment('owner', owner)}/${segment('repo', repo)}/${segment('key', key)}.html`;
 };
 
+// What `publish` comments on the PR, and how `unpublish` knows that comment again.
+const commentBody = (url) => `Explainer page for this PR: ${url}`;
+
 // The copy gets noindex so search engines skip it; the original page is untouched.
 // The tag goes at the start of the document, after a leading doctype (anything
 // before a doctype puts the browser in quirks mode). It is never placed by
@@ -492,8 +504,10 @@ export function withNoindex(html) {
 // dir: the sync below resets and cleans, and must never reach a parent repo.
 // The variables that name a repo are dropped too: git honors them over `-C` and
 // over discovery, so an inherited GIT_DIR would point every command here at
-// another repo, and `isOwnRepo` would pass.
-const REPO_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE'];
+// another repo, and `isOwnRepo` would pass. So are the ones that change how a path is
+// matched, or `unpublish` could miss its page or remove another.
+const REPO_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE',
+  'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
 const cloneEnv = (dir) => {
   const parent = dirname(dir);
   const env = { ...process.env, GIT_CEILING_DIRECTORIES: existsSync(parent) ? realpathSync(parent) : parent };
@@ -515,14 +529,15 @@ const gitIn = (dir) => (args) => {
 //
 // `main` is the Pages contract: setup-pages enables Pages from main, so main is
 // the only branch read and pushed.
-function syncPagesClone(pagesRepo) {
+// `cloneHint` ends the error when the clone fails: what to do next depends on the command.
+function syncPagesClone(pagesRepo, cloneHint = "If the Pages repo doesn't exist yet, run share.mjs setup-pages.") {
   const dir = join(stateDir(), 'pages-repo');
   const remote = process.env.EXPLAIN_DIFF_PAGES_REMOTE || `https://github.com/${pagesRepo}.git`;
   const fresh = () => {
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dirname(dir), { recursive: true });
     const r = spawnSync('git', ['clone', remote, dir], { encoding: 'utf8', env: cloneEnv(dir) });
-    if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. If the Pages repo doesn't exist yet, run share.mjs setup-pages.`);
+    if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. ${cloneHint}`);
   };
   // Only a directory that is itself the root of its own repo is trusted. A bare
   // `.git` check passes for an empty or half-written one (a killed clone), and
@@ -667,7 +682,7 @@ async function publish(args, gh = spawner('gh')) {
       const seen = parseJson(await gh(['pr', 'view', pr, '--repo', slug, '--json', 'comments']));
       if (!seen) console.error('publish: warning: could not read the PR comments to look for the link; commenting anyway.');
       if (!(seen?.comments ?? []).some((cm) => String(cm.body).includes(url))) {
-        const r = await gh(['pr', 'comment', pr, '--repo', slug, '--body', `Explainer page for this PR: ${url}`]);
+        const r = await gh(['pr', 'comment', pr, '--repo', slug, '--body', commentBody(url)]);
         if (r.code !== 0) console.error(`publish: warning: pushed the page but could not comment on ${slug}#${pr}. Link: ${url}`);
       }
     } catch (e) {
@@ -676,6 +691,80 @@ async function publish(args, gh = spawner('gh')) {
   }
   console.log(`published ${url}`);
   return 0;
+}
+
+// Takes a published page down. It never calls gatherFacts: a repo that has since gone
+// private, or that gh can't see, is a reason to remove its page, not to refuse. Nor does
+// it rewrite the Pages repo's history, so it can't undo a leak, and it says so.
+async function unpublish(args, gh = spawner('gh')) {
+  const [owner, repo, key, pr] = ['owner', 'repo', 'key', 'pr'].map((n) => flag(args, n));
+  const valueFlags = ['--owner', '--repo', '--key', '--pr'];
+  // An ignored flag here would drop a refusal (`--unattended=true`) or leave the comment up (`--pr=7`).
+  const unknown = args.some((a) => a.startsWith('--') && ![...valueFlags, '--unattended'].includes(a));
+  // Either of these would look for a page that can't exist, and report "no page".
+  const slip = [owner, repo, key].some((v) => v?.startsWith('--')) || /\.html$/i.test(key ?? '');
+  if (unknown || slip || positional(args, valueFlags).length || !owner || !repo || !key || (args.includes('--pr') && !/^\d+$/.test(pr ?? ''))) {
+    console.error('usage: share.mjs unpublish --owner O --repo R --key K [--pr N] (the key has no .html)');
+    return 2;
+  }
+  if (args.includes('--unattended')) { console.error('unpublish: never take a page down unattended; run it from a session a person is in.'); return 1; }
+  segment('owner', owner); segment('repo', repo); segment('key', key);
+  const pagesRepo = await resolvePagesRepo(gh);
+  if (!pagesRepo) { console.error("unpublish: can't tell which Pages repo to use: set explain-diff.pages_repo in the config, or sign in with `gh auth login`."); return 1; }
+
+  const url = pagesUrl(pagesRepo, owner, repo, key);
+  const clone = syncPagesClone(pagesRepo, `The page may still be up at ${url}. Check explain-diff.pages_repo in the config and \`gh auth status\`, then try again.`);
+  // `:(literal)`, or a key like `*` would match every page in the folder.
+  const file = `:(literal)${owner}/${repo}/${key}.html`;
+  // Asked of git, not the disk: macOS would find the file under another casing.
+  if (clone.git(['ls-files', '--', file]).trim() !== '') {
+    // `--cached`, because two pages that differ only in case share one file on macOS, and
+    // git then refuses. The next sync cleans up the file this leaves.
+    clone.git(['rm', '--quiet', '--cached', '--', file]);
+    commitAndPush(clone, `unpublish: ${owner}/${repo} ${key}`);
+    console.log(`unpublished ${url}`);
+  } else {
+    // On macOS, publishing under a second casing of a folder files the page under the first,
+    // so "no page" could be false. It may also be another page, so it's named, not removed.
+    const near = clone.git(['ls-files', '--', `:(icase,literal)${owner}/${repo}/${key}.html`]).trim();
+    if (near) {
+      console.error(`unpublish: nothing was removed: no page at ${url}, but the Pages repo has one that differs only in upper and lower case: ${near}. If that's the page, run:`);
+      for (const path of near.split('\n')) {
+        const [o, n, name] = path.split('/');
+        console.error(`  share.mjs unpublish --owner ${o} --repo ${n} --key ${name.replace(/\.html$/i, '')}${pr === undefined ? '' : ` --pr ${pr}`}`);
+      }
+      return 1;
+    }
+    console.log(`no page at ${url}, so there was nothing to remove`);
+  }
+  console.log(`Anything published there is still in ${pagesRepo}'s git history, and may be cached. If the page held a secret, rotate that secret.`);
+
+  // The page is down, so nothing below may fail the run.
+  if (pr !== undefined) await deleteComment(gh, `${owner}/${repo}`, pr, url);
+  return 0;
+}
+
+// Deletes the comment `publish` left on the PR. Only one the signed-in user wrote that
+// says exactly what `publish` says: a comment that also discusses the page is theirs to keep.
+// Case is ignored, since the link `publish` wrote can have another casing than the page's path.
+async function deleteComment(gh, slug, pr, url) {
+  const seen = parseJson(await gh(['pr', 'view', pr, '--repo', slug, '--json', 'comments']));
+  if (!Array.isArray(seen?.comments)) {
+    console.error(`unpublish: warning: could not read the PR's comments, so one may still link the page: https://github.com/${slug}/pull/${pr}`);
+    return;
+  }
+  const lower = (s) => String(s).toLowerCase();
+  for (const c of seen.comments.filter((cm) => lower(cm.body).includes(lower(url)))) {
+    if (c.viewerDidAuthor !== true || lower(c.body).trim() !== lower(commentBody(url))) {
+      console.error(`unpublish: left a comment that has the link, because it's someone else's or says more than the link: ${c.url}`);
+      continue;
+    }
+    // `gh pr view` gives a comment's GraphQL id; the REST one is only in its URL.
+    const id = /#issuecomment-(\d+)$/.exec(c.url)?.[1];
+    const gone = id && (await gh(['api', '-X', 'DELETE', `repos/${slug}/issues/comments/${id}`])).code === 0;
+    if (gone) console.log(`deleted the comment on ${slug}#${pr}`);
+    else console.error(`unpublish: warning: could not delete the comment that links the page: ${c.url}`);
+  }
 }
 
 async function attach(args, gh = spawner('gh')) {
@@ -855,9 +944,10 @@ async function main(argv) {
     return 0;
   }
   if (cmd === 'publish') return publish(args);
+  if (cmd === 'unpublish') return unpublish(args);
   if (cmd === 'artifact') return attach(args);
   if (cmd === 'setup-pages') return setupPages(args);
-  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html> | decide [<target>] [--unattended] | publish <page.html> --owner O --repo R --key K ... | artifact <page.html> --owner O --repo R --key K --pr N --head SHA | setup-pages)');
+  console.error('usage: share.mjs (path --owner O --repo R --key K | local <page.html> [--no-open] | key --kind K --mode M ... | mermaid <page.html> | decide [<target>] [--unattended] | publish <page.html> --owner O --repo R --key K ... | unpublish --owner O --repo R --key K [--pr N] | artifact <page.html> --owner O --repo R --key K --pr N --head SHA | setup-pages)');
   return 2;
 }
 
