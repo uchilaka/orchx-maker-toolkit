@@ -195,11 +195,11 @@ Work out `<owner>`, `<repo>` and `<key>` as in "Write and open", or read them fr
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" unpublish --owner <owner> --repo <repo> --key <key> [--pr <n>]
 ```
 
-It removes the page from the Pages repo, then deletes the comment `publish` left on the PR, if the signed-in user wrote it. It works on a repo that has since gone private, and running it again is safe. An unattended run is refused.
+It removes the page from the Pages repo, then deletes the comment `publish` left on the PR, if the signed-in user wrote it and it says nothing beyond what `publish` posted. Any other comment with the link stays up. It works on a repo that has since gone private, and running it again is safe. An unattended run is refused.
 
-Report what it prints: `unpublished <url>`, or `no page at <url>` when there was nothing to remove. If it exits 1 naming a page that differs only in upper and lower case, nothing was removed: show the user that path, ask again, and only on a yes run it with that spelling. Pass on what it says on stderr about a comment, with its link: one may still point to the page.
+Report what it prints: `unpublished <url>`, or `no page at <url>` when there was nothing to remove. If it exits 1 naming a page that differs only in upper and lower case, nothing was removed: show the user that path, ask again, and only on a yes run the command it printed. Pass on what it says on stderr about a comment, with its link: one may still point to the page.
 
-If it can't clone the Pages repo, nothing was removed: check `explain-diff.pages_repo` and which account `gh` is signed in to. Never run `setup-pages` here, though the error suggests it.
+If it can't clone the Pages repo, nothing was removed and the page may still be up: check `explain-diff.pages_repo` and which account `gh` is signed in to. Never run `setup-pages` here.
 
 **Always tell the user the page isn't erased.** Its content is still in the Pages repo's git history and may be cached, so if it held a secret, the secret has to be rotated. Don't offer to rewrite the history or force-push. A copy attached to the PR isn't touched either: if there is one, say it's still there and has to be removed on GitHub.
 

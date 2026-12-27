@@ -1103,6 +1103,28 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.equal(r.status, 0, r.stderr);
     assert.equal(t.files().length, 2);
   });
+  test("unpublish stops when the page is up under another casing, and gives the command for it", () => {
+    const t = published();
+    const r = t.run(["unpublish", "--owner", "Acme", "--repo", "App", "--key", "PR-7-summary", "--pr", "7"], withComments(comment(55)));
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.ok(r.stderr.includes("share.mjs unpublish --owner acme --repo app --key pr-7-summary --pr 7"), r.stderr);
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+  test("unpublish that can't clone the Pages repo says the page may still be up, not to run setup-pages", () => {
+    const t = setup();
+    const gone = { EXPLAIN_DIFF_PAGES_REMOTE: join(t.root, "gone.git"), ...withComments(comment(55)) };
+    const r = t.run(UNPUB(), gone);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /couldn't clone/);
+    assert.ok(r.stderr.includes(`may still be up at ${URL}`), r.stderr);
+    assert.match(r.stderr, /pages_repo/);
+    assert.doesNotMatch(r.stderr, /setup-pages/);
+    assert.deepEqual(deletions(t), []);
+    assert.match(t.run(PUB(t), gone).stderr, /run share\.mjs setup-pages/);
+  });
   test("unpublish refuses unattended, and touches nothing", () => {
     const t = published();
     const r = t.run(UNPUB(["--pr", "7", "--unattended"]), withComments(comment(55)));

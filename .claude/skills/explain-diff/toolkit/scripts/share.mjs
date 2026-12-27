@@ -28,9 +28,10 @@
 //   share.mjs unpublish --owner O --repo R --key K [--pr N]
 //                                               take a page down: remove it from the Pages repo,
 //                                               push, then delete the comment `publish` left on
-//                                               PR N if the signed-in user wrote it. Prints
-//                                               `unpublished <url>` or `no page at <url>`, or exits
-//                                               1 naming a page that differs only in case. Asks
+//                                               PR N if the signed-in user wrote it and it says
+//                                               nothing else. Prints `unpublished <url>` or `no
+//                                               page at <url>`, or exits 1 with the command for
+//                                               a page that differs only in case. Asks
 //                                               none of the publish gates, and refuses unattended.
 //                                               The page stays in the Pages repo's git history.
 //   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--accept-warning ID] [--unattended]
@@ -528,14 +529,15 @@ const gitIn = (dir) => (args) => {
 //
 // `main` is the Pages contract: setup-pages enables Pages from main, so main is
 // the only branch read and pushed.
-function syncPagesClone(pagesRepo) {
+// `cloneHint` ends the error when the clone fails: what to do next depends on the command.
+function syncPagesClone(pagesRepo, cloneHint = "If the Pages repo doesn't exist yet, run share.mjs setup-pages.") {
   const dir = join(stateDir(), 'pages-repo');
   const remote = process.env.EXPLAIN_DIFF_PAGES_REMOTE || `https://github.com/${pagesRepo}.git`;
   const fresh = () => {
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dirname(dir), { recursive: true });
     const r = spawnSync('git', ['clone', remote, dir], { encoding: 'utf8', env: cloneEnv(dir) });
-    if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. If the Pages repo doesn't exist yet, run share.mjs setup-pages.`);
+    if (r.status !== 0) throw new Error(`couldn't clone ${remote}: ${r.stderr.trim()}. ${cloneHint}`);
   };
   // Only a directory that is itself the root of its own repo is trusted. A bare
   // `.git` check passes for an empty or half-written one (a killed clone), and
@@ -711,7 +713,7 @@ async function unpublish(args, gh = spawner('gh')) {
   if (!pagesRepo) { console.error("unpublish: can't tell which Pages repo to use: set explain-diff.pages_repo in the config, or sign in with `gh auth login`."); return 1; }
 
   const url = pagesUrl(pagesRepo, owner, repo, key);
-  const clone = syncPagesClone(pagesRepo);
+  const clone = syncPagesClone(pagesRepo, `The page may still be up at ${url}. Check explain-diff.pages_repo in the config and \`gh auth status\`, then try again.`);
   // `:(literal)`, or a key like `*` would match every page in the folder.
   const file = `:(literal)${owner}/${repo}/${key}.html`;
   // Asked of git, not the disk: macOS would find the file under another casing.
@@ -726,7 +728,11 @@ async function unpublish(args, gh = spawner('gh')) {
     // so "no page" could be false. It may also be another page, so it's named, not removed.
     const near = clone.git(['ls-files', '--', `:(icase,literal)${owner}/${repo}/${key}.html`]).trim();
     if (near) {
-      console.error(`unpublish: nothing was removed: no page at ${url}, but the Pages repo has one that differs only in upper and lower case: ${near}. If that's the page, run again with its spelling.`);
+      console.error(`unpublish: nothing was removed: no page at ${url}, but the Pages repo has one that differs only in upper and lower case: ${near}. If that's the page, run:`);
+      for (const path of near.split('\n')) {
+        const [o, n, name] = path.split('/');
+        console.error(`  share.mjs unpublish --owner ${o} --repo ${n} --key ${name.replace(/\.html$/i, '')}${pr === undefined ? '' : ` --pr ${pr}`}`);
+      }
       return 1;
     }
     console.log(`no page at ${url}, so there was nothing to remove`);
