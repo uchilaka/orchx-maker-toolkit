@@ -38,7 +38,8 @@ function fakeNotion() {
       }
       if (kind === 'file_uploads') {
         if (this.failUploads) throw new Error('upload failed');
-        return { id: key ?? id() };
+        // An id that names its file, so a test can tell which upload landed where.
+        return rest === 'send' ? {} : { id: `up-${body.filename.match(/-(\d+)\./)[1]}` };
       }
       if (rest === 'markdown' && verb === 'PATCH') {
         pages.get(key).blocks = body.replace_content.new_str.split('\n\n').map((text) => ({ id: id(), text }));
@@ -103,13 +104,15 @@ function fakeGh(cmd, args) {
 }
 const gistVerbs = () => commands.map((c) => c[2]).filter((v) => v === 'create' || v === 'edit');
 
-async function cli(args, { cwd = repo, exec = fakeGh } = {}) {
+const oneDiagram = (file, dir) => [write(path.join(dir, 'd-1.png'), 'PNG')];
+
+async function cli(args, { cwd = repo, exec = fakeGh, exportDiagrams = oneDiagram } = {}) {
   let out = '';
   const status = await run(args, {
     env, cwd, exec,
     print: (line) => { out += `${line}\n`; },
     notion: () => notion,
-    exportDiagrams: (file, dir) => [write(path.join(dir, 'd-1.png'), 'PNG')],
+    exportDiagrams,
   });
   return { status, out };
 }
@@ -308,6 +311,20 @@ test('Notion gets one child page, with diagrams as images, updated in place', as
   assert.ok(!body.some((t) => t.includes('PLAYBOOKIMAGE') || t.startsWith('# ')));
   assert.ok(body.some((t) => t.includes('<toggle>\nFirst-time setup')));
   assert.ok(body.some((t) => t.includes('flowchart LR')));
+});
+
+test('two diagrams land under their own markers, in order', async () => {
+  configure(NOTION);
+  const second = '\n```mermaid\nflowchart LR\n  c --> d\n```\n';
+  const text = good('Two diagrams', `${DIAGRAM}\nBetween.\n${second}`);
+  const two = (file, dir) => [1, 2].map((n) => write(path.join(dir, `p-diagram-${n}.png`), `PNG${n}`));
+  const file = write(path.join(root, 'two.md'), text);
+  assert.equal((await cli(['publish', file, '--to', 'lab', '--commit'], { exportDiagrams: two })).status, 0);
+  const [page] = notion.pages.values();
+  const body = page.blocks.map((b) => b.text ?? `IMAGE:${b.upload}`);
+  assert.deepEqual(body.filter((t) => t.startsWith('IMAGE:')), ['IMAGE:up-1', 'IMAGE:up-2']);
+  assert.ok(body.indexOf('IMAGE:up-1') < body.indexOf('Between.'), 'the first image sits with the first diagram');
+  assert.ok(body.indexOf('IMAGE:up-2') > body.indexOf('Between.'), 'the second image sits with the second diagram');
 });
 
 test('a failed upload leaves the Notion page alone', async () => {

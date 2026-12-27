@@ -22,7 +22,10 @@ function exportDiagrams(file, dir) {
   if (!script) throw new PlaybookError('this playbook has diagrams, and exporting them needs the check-mermaid-artifact skill');
   const r = exec('python3', [script, file, '--out', dir]);
   if (!r.ok) throw new PlaybookError(`the diagram export failed: ${r.err.trim()}`);
-  return r.out.trim().split('\n').filter(Boolean);
+  // Markers are numbered by fence order and uploads are matched by array order, so the
+  // listing is sorted by its "-diagram-N" suffix rather than trusted to arrive in order.
+  const order = (f) => Number(path.basename(f).match(/-diagram-(\d+)\./)?.[1] ?? 0);
+  return r.out.trim().split('\n').filter(Boolean).sort((a, b) => order(a) - order(b));
 }
 
 process.exitCode = await run(process.argv.slice(2), {
