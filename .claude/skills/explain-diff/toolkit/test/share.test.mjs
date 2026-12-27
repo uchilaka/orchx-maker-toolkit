@@ -1023,6 +1023,8 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(deletions(t), [DELETE_55]);
     assert.match(r.stdout, /deleted the comment/);
+    for (const id of [51, 52]) assert.ok(!r.stderr.includes(commentUrl(id)), r.stderr);
+    assert.ok(r.stderr.includes(commentUrl(53)), r.stderr);
   });
   test("unpublish keeps someone else's comment, or one that says more, and names it", () => {
     for (const over of [{ viewerDidAuthor: false }, { viewerDidAuthor: undefined }, { body: `The page at ${URL} leaked a key; taking it down.` }]) {
