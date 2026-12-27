@@ -1115,6 +1115,29 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.equal(t.files().length, 2);
   });
 
+  // The arguments of a run, under another casing of the owner.
+  const cased = (args) => args.map((a) => (a === "acme" ? "Acme" : a));
+  test("unpublish names a page whose spelling differs only in case, and touches nothing", () => {
+    const t = setup();
+    assert.equal(t.run(cased(PUB(t))).status, 0);
+    for (const args of [UNPUB(), cased(UNPUB()).map((a) => (a === "pr-7-summary" ? "PR-7-summary" : a))]) {
+      const r = t.run(args, withComments(comment(55)));
+      assert.equal(r.status, 1, r.stdout);
+      assert.doesNotMatch(r.stdout, /no page at|unpublished/);
+      assert.match(r.stderr, /differs only in upper and lower case: Acme\/app\/pr-7-summary\.html/);
+      assert.deepEqual(t.files(), ["Acme/app/pr-7-summary.html"]);
+      assert.deepEqual(deletions(t), []);
+    }
+  });
+  test("unpublish deletes the comment even when its link has another casing than the page", () => {
+    const t = setup();
+    assert.equal(t.run(cased(PUB(t))).status, 0);
+    const r = t.run(cased(UNPUB()), withComments(comment(55)));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(deletions(t), [["api", "-X", "DELETE", "repos/Acme/app/issues/comments/55"]]);
+  });
+
   test("setup-pages refuses unattended and creates nothing", () => {
     const t = setup();
     const r = t.run(["setup-pages", "--unattended"]);

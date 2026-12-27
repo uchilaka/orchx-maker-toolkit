@@ -29,7 +29,8 @@
 //                                               take a page down: remove it from the Pages repo,
 //                                               push, then delete the comment `publish` left on
 //                                               PR N if the signed-in user wrote it. Prints
-//                                               `unpublished <url>` or `no page at <url>`. Asks
+//                                               `unpublished <url>` or `no page at <url>`, or exits
+//                                               1 naming a page that differs only in case. Asks
 //                                               none of the publish gates, and refuses unattended.
 //                                               The page stays in the Pages repo's git history.
 //   share.mjs artifact <page.html> --owner O --repo R --key K --pr N --head SHA [--accept-warning ID] [--unattended]
@@ -712,6 +713,13 @@ async function unpublish(args, gh = spawner('gh')) {
     commitAndPush(clone, `unpublish: ${owner}/${repo} ${key}`);
     console.log(`unpublished ${url}`);
   } else {
+    // On macOS, publishing under a second casing of a folder files the page under the first,
+    // so "no page" could be false. It may also be another page, so it's named, not removed.
+    const near = clone.git(['ls-files', '--', `:(icase,literal)${owner}/${repo}/${key}.html`]).trim();
+    if (near) {
+      console.error(`unpublish: nothing was removed: no page at ${url}, but the Pages repo has one that differs only in upper and lower case: ${near}. If that's the page, run again with its spelling.`);
+      return 1;
+    }
     console.log(`no page at ${url}, so there was nothing to remove`);
   }
   console.log(`Anything published there is still in ${pagesRepo}'s git history, and may be cached. If the page held a secret, rotate that secret.`);
@@ -723,14 +731,16 @@ async function unpublish(args, gh = spawner('gh')) {
 
 // Deletes the comment `publish` left on the PR. Only one the signed-in user wrote that
 // says exactly what `publish` says: a comment that also discusses the page is theirs to keep.
+// Case is ignored, since the link `publish` wrote can have another casing than the page's path.
 async function deleteComment(gh, slug, pr, url) {
   const seen = parseJson(await gh(['pr', 'view', pr, '--repo', slug, '--json', 'comments']));
   if (!Array.isArray(seen?.comments)) {
     console.error(`unpublish: warning: could not read the PR's comments, so one may still link the page: https://github.com/${slug}/pull/${pr}`);
     return;
   }
-  for (const c of seen.comments.filter((cm) => String(cm.body).includes(url))) {
-    if (c.viewerDidAuthor !== true || c.body.trim() !== commentBody(url)) {
+  const lower = (s) => String(s).toLowerCase();
+  for (const c of seen.comments.filter((cm) => lower(cm.body).includes(lower(url)))) {
+    if (c.viewerDidAuthor !== true || lower(c.body).trim() !== lower(commentBody(url))) {
       console.error(`unpublish: left a comment that has the link, because it's someone else's or says more than the link: ${c.url}`);
       continue;
     }
