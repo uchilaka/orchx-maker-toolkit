@@ -107,6 +107,8 @@ The question also offers `--html` when the recommendation is `expert` or `teach-
 
 ### Unattended runs
 
+> **Changed 2026-12-25:** an unattended run never publishes. The page would be public at once, and it can quote tickets, plans or review notes with nobody there to notice. Wherever this spec says an unattended run publishes, it now stays local. It could return for the maintainer's own PRs, with pages built only from the diff, commits and PR body.
+
 When another workflow runs the skill (the backlog worker, a review skill, any subagent), it must not stop to ask. Callers pass `--unattended`; the overlay also treats a run as unattended when it is executing inside a subagent with no user to answer. In that mode every question becomes a decision, and the decision is reported instead of asked:
 
 ```mermaid
