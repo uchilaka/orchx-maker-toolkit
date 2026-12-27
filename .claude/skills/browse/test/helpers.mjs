@@ -49,6 +49,9 @@ export function fixtureTree() {
   const plans = join(root, "plans");
   mkdirSync(join(plans, "global"), { recursive: true });
   mkdirSync(join(root, "plans-evil"));
+  mkdirSync(join(plans, "explain"));
+  writeFileSync(join(plans, "explain", "page.html"), "<script>1</script>");
+  writeFileSync(join(root, "x.html"), "<p>SECRET outside html</p>");
   writeFileSync(join(plans, "top.md"), "# Top level doc\n\nHello.\n");
   writeFileSync(join(plans, "global", "PLAN.md"), PLAN);
   writeFileSync(join(plans, "global", "done.md"), "# Finished\n\n## Status: RESOLVED (2026-09-20)\n");
@@ -86,7 +89,7 @@ export function rawGet(base, path, headers = {}) {
     const req = request({ hostname, port, path, method: "GET", agent: false, headers }, (res) => {
       let body = "";
       res.on("data", (d) => (body += d));
-      res.on("end", () => resolve({ status: res.statusCode, body }));
+      res.on("end", () => resolve({ status: res.statusCode, body, headers: res.headers }));
     });
     req.on("error", reject);
     req.end();

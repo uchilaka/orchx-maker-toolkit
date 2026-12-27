@@ -15,6 +15,7 @@
         "./.claude/skills/browse",
         "./.claude/skills/pick-model",
         "./.claude/skills/hand-off",
+        "./.claude/skills/explain-diff",
         "./.claude/skills/spawn-tab",
         "./.claude/skills/name-tab"
       ]

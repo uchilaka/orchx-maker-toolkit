@@ -69,8 +69,11 @@ test('bar color and fill by band: 19 green/1, 53 yellow/5, 82 red/8', () => {
 test('20 parallel writers: valid JSON, max reading wins, no temp files left', async () => {
   const home = tmpHome();
   const readings = Array.from({ length: 20 }, (_, i) => 10 + i * 3);
+  // A writer gives up after ~3s by design, and on a busy CI runner that can be the one
+  // with the max. This test is about the merge, so let every writer get its turn.
+  const env = { ...process.env, HOME: home, ABW_LOCK_WAIT_S: '9' };
   await Promise.all(readings.map((p) => new Promise((resolve, reject) => {
-    const c = spawn('bash', [SCRIPT], { env: { ...process.env, HOME: home }, stdio: ['pipe', 'ignore', 'ignore'] });
+    const c = spawn('bash', [SCRIPT], { env, stdio: ['pipe', 'ignore', 'ignore'] });
     c.on('error', reject);
     c.on('close', resolve);
     c.stdin.end(payload({ five_hour: w(p, 500) }));
