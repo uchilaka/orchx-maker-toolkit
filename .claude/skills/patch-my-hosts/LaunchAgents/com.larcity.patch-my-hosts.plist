@@ -7,6 +7,7 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
+  <!-- publish-prep: allow secrets — the launchd label is renamed in slice 3, with a migration for installs under the old label -->
   <string>com.larcity.patch-my-hosts</string>
 
   <key>ProgramArguments</key>

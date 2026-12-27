@@ -142,6 +142,26 @@ function readJson(file) {
   }
 }
 
+// personalTerms are regexes, not literals, so one entry covers a family such as
+// a tracker's ticket keys (`ABC-\d+`). Word boundaries keep `XYZABC-1` from
+// matching that one, and case is ignored so `acme:` matches `Acme`. An entry is
+// a pattern string (high), or { pattern, severity } to report a term without
+// blocking: a ticket key in a linked TODO leaks little next to a codename. A bad
+// entry stops the run: skipping it would quietly let the term ship.
+function compileTerms(terms, file) {
+  return terms.map(entry => {
+    const { pattern, severity = 'high' } = typeof entry === 'string' ? { pattern: entry } : (entry || {});
+    const label = JSON.stringify(entry);
+    if (typeof pattern !== 'string' || !pattern) throw new InputError(`${file}: personalTerms entry ${label} needs a pattern string`);
+    if (!(severity in SEVERITY_RANK)) throw new InputError(`${file}: personalTerms entry ${label} has severity ${severity}; use low, medium or high`);
+    try {
+      return { pattern, severity, re: new RegExp(`\\b(?:${pattern})\\b`, 'gi') };
+    } catch (e) {
+      throw new InputError(`${file}: personalTerms entry ${label} is not a valid regex (${e.message})`);
+    }
+  });
+}
+
 function loadConfig(opts) {
   // An explicit --config that doesn't exist is a mistake, not "no config":
   // silently using defaults would drop the internal domains it was meant to add.
@@ -152,6 +172,7 @@ function loadConfig(opts) {
     internalDomains: user.internalDomains || [],
     personalPaths: user.personalPaths || [],
     personalConventions: user.personalConventions || [],
+    personalTerms: compileTerms(user.personalTerms || [], file),
     assumedCommands: new Set([...DEFAULT_ASSUMED_COMMANDS, ...(user.assumedCommands || [])]),
     knownCommands: new Set([...DEFAULT_KNOWN_COMMANDS, ...(user.knownCommands || [])]),
   };
@@ -329,6 +350,11 @@ function checkSecretsRegex(ctx, useTokenFallback) {
     for (const [domain, re] of internal) {
       const m = line.match(re);
       if (m) add('secrets', 'high', n, `internal domain ${m[0]} (${domain})`, 'replace with a placeholder domain');
+    }
+    for (const { pattern, severity, re } of config.personalTerms) {
+      for (const m of line.matchAll(re)) {
+        add('secrets', severity, n, `personal term ${m[0]} (${pattern})`, 'replace with a generic example, or a <placeholder>');
+      }
     }
     // Private IPs are medium, not high: docs often show a home router's
     // default address, which leaks nothing.

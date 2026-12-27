@@ -17,8 +17,12 @@ batch, and you apply only what they approved.
   when the user asks, and never for a release.
 - Optional: a `.publish-prep.json` at the repo root listing what counts as
   personal for this repo (`internalDomains`, `personalPaths`,
-  `personalConventions`, plus `assumedCommands` and `knownCommands` to quiet
-  false positives).
+  `personalConventions`, `personalTerms`, plus `assumedCommands` and
+  `knownCommands` to quiet false positives). `personalTerms` are regexes, such
+  as a product codename or a tracker's ticket keys (`ABC-\\d+` in JSON),
+  matched case-insensitively on word boundaries and reported as `high`. Write
+  `{ "pattern": "ABC-\\d+", "severity": "medium" }` to report a term without
+  blocking the gate.
 
 ## Workflow
 

@@ -1,4 +1,5 @@
 {
   "internalDomains": ["example-corp.dev"],
-  "personalConventions": ["~/project-plans", "~/pr-reviews"]
+  "personalConventions": ["~/project-plans", "~/pr-reviews"],
+  "personalTerms": ["AcmeWidget", "LAR-\\d+", { "pattern": "TKT-\\d+", "severity": "medium" }]
 }

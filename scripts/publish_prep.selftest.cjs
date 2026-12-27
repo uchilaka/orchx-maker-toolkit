@@ -107,6 +107,51 @@ test('secrets: without gitleaks, the regex fallback still finds the token and sa
   assert.ok(!JSON.stringify(r.report).includes(FAKE_TOKEN), 'token leaked into the report');
 });
 
+// personalTerms catches what paths and domains miss: a product codename or a
+// private tracker's ticket keys (betterer once passed with 0 findings while
+// naming its employer's frontend on line 3).
+test('secrets: a personal term is high, matched case-insensitively on word boundaries', () => {
+  const skill = tmpSkill('term-skill', {
+    'notes.md': [
+      'Runs in the acmewidget frontend.',
+      '// TODO(LAR-12): follow up.',
+      'A SIMILAR-12 key is not a ticket.',
+      '',
+    ].join('\n'),
+  });
+  const r = run([skill]);
+  assert.strictEqual(r.status, 1);
+  const hits = findings(r.report, 'secrets').filter(f => /personal term/.test(f.message));
+  assert.deepStrictEqual(hits.map(f => [f.severity, f.line]), [['high', 1], ['high', 2]]);
+  assert.match(hits[0].message, /acmewidget/);
+  assert.match(hits[1].message, /LAR-12/);
+});
+
+// A tracker key in a linked TODO leaks little, so a term can opt down to medium:
+// still reported, but it doesn't block the gate.
+test('secrets: a personal term with severity medium is reported but does not block', () => {
+  const r = run([tmpSkill('ticket-skill', { 'run.sh': '# TODO(TKT-7): retry on 429.\n' })]);
+  assert.strictEqual(r.status, 0);
+  const hits = findings(r.report, 'secrets').filter(f => /personal term/.test(f.message));
+  assert.deepStrictEqual(hits.map(f => [f.severity, f.line]), [['medium', 1]]);
+});
+
+test('secrets: a personalTerms severity outside low/medium/high is a config error (exit 2)', () => {
+  const bad = path.join(tmpDir(), 'bad-severity.json');
+  fs.writeFileSync(bad, JSON.stringify({ personalTerms: [{ pattern: 'TKT-\\d+', severity: 'urgent' }] }));
+  const res = spawnSync(process.execPath, [SCRIPT, '--json', '--config', bad, fixture('clean', 'tidy-skill')], { encoding: 'utf8' });
+  assert.strictEqual(res.status, 2);
+  assert.match(res.stderr, /urgent/);
+});
+
+test('secrets: an invalid personalTerms regex is a config error (exit 2), not a silent skip', () => {
+  const bad = path.join(tmpDir(), 'bad-terms.json');
+  fs.writeFileSync(bad, JSON.stringify({ personalTerms: ['LAR-(\\d+'] }));
+  const res = spawnSync(process.execPath, [SCRIPT, '--json', '--config', bad, fixture('clean', 'tidy-skill')], { encoding: 'utf8' });
+  assert.strictEqual(res.status, 2);
+  assert.match(res.stderr, /personalTerms/);
+});
+
 test('portability: a home path is high; a personal convention and an unknown skill are medium', () => {
   const r = run([fixture('portability', 'hardcoded-skill')]);
   assert.strictEqual(r.status, 1);

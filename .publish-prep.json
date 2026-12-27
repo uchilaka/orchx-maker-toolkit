@@ -11,6 +11,12 @@
     "~/pr-reviews",
     "~/.claude/projects"
   ],
+  "personalTerms": [
+    "Sapphire",
+    "Stowaway",
+    { "pattern": "LAR-\\d+", "severity": "medium" },
+    "com\\.larcity"
+  ],
   "assumedCommands": [
     "base64"
   ]

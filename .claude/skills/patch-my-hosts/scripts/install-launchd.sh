@@ -12,9 +12,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/_lib.sh"
 
 SKILL_DIR="$(cd "$HERE/.." && pwd)"
-TEMPLATE="$SKILL_DIR/LaunchAgents/com.larcity.patch-my-hosts.plist"
-INSTALLED="$LAUNCH_AGENTS_DIR/com.larcity.patch-my-hosts.plist"
-LABEL="com.larcity.patch-my-hosts"
+TEMPLATE="$SKILL_DIR/LaunchAgents/com.larcity.patch-my-hosts.plist"  # publish-prep: allow secrets — the launchd label is renamed in slice 3, with a migration for installs under the old label
+INSTALLED="$LAUNCH_AGENTS_DIR/com.larcity.patch-my-hosts.plist"  # publish-prep: allow secrets — the launchd label is renamed in slice 3, with a migration for installs under the old label
+LABEL="com.larcity.patch-my-hosts"  # publish-prep: allow secrets — the launchd label is renamed in slice 3, with a migration for installs under the old label
 
 load=1
 for arg in "$@"; do

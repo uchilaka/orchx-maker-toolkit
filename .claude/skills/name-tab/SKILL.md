@@ -16,7 +16,7 @@ Run the script with the label as its arguments:
 
 - **Label given** (`/name-tab Group Lead Skill`): use it verbatim.
 - **No label:** pick a 2–4 word title-case label from the session's main task (the ticket
-  ID first if there is one, e.g. `LAR-563 Hand-off Requeue`), rename, and say which label
+  ID first if there is one, e.g. `ABC-123 Hand-off Requeue`), rename, and say which label
   you used so the user can change it.
 
 The script picks the target itself: herdr when `HERDR_TAB_ID` is set (even if herdr runs

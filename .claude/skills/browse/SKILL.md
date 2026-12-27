@@ -39,7 +39,7 @@ Only include locations that actually exist and contain files. If none do (a fres
 
 ### Step 1: Determine what to serve
 
-If the user specified a **specific file or directory** (e.g. `/browse ~/project-plans/sapphire`), skip discovery and go straight to Step 2 with that path.
+If the user specified a **specific file or directory** (e.g. `/browse ~/project-plans/my-app`), skip discovery and go straight to Step 2 with that path.
 
 Otherwise, list the servable artifacts by scanning the locations above. For directories that contain subdirectories (like `~/project-plans/`), list each subdirectory as a separate option. For flat directories (like `~/.claude/goals/`), list the directory itself as one option.
 
@@ -48,9 +48,9 @@ Present a numbered list like:
 ```
 What would you like to browse?
 
-1. Project Plans / sapphire
-2. Project Plans / sapphire-jsonb-refactor
-3. PR Reviews / sapphire
+1. Project Plans / my-app
+2. Project Plans / my-app-search-refactor
+3. PR Reviews / my-app
 4. Goals
 5. Memory
 6. Plans
