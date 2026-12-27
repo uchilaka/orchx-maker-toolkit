@@ -3,6 +3,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync, chmodSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -634,7 +635,7 @@ if (has("api", "user")) out(e.FAKE_GH_LOGIN ?? "");
 else if (has("pr", "view") && a[a.indexOf("--json") + 1].split(",").some((f) => !${JSON.stringify(GH_PR_FIELDS)}.includes(f))) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments") && e.FAKE_GH_COMMENTS_FAIL) process.exitCode = 1;
 else if (has("pr", "view") && a.includes("comments")) out({ comments: JSON.parse(e.FAKE_GH_COMMENTS ?? "[]") });
-else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: "Octo" }, headRepository: { name: "app", nameWithOwner: "acme/app" }, isCrossRepository: false, isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
+else if (has("pr", "view")) out({ url: "https://github.com/acme/app/pull/" + a[2], author: { login: "Octo" }, headRepository: { name: "app", nameWithOwner: e.FAKE_GH_FORK ? "fork/app" : "acme/app" }, isCrossRepository: Boolean(e.FAKE_GH_FORK), isDraft: false, labels: JSON.parse(e.FAKE_GH_LABELS ?? "[]"), headRefOid: "${HEAD}" });
 else if (has("repo", "view") && a.includes("--json")) out({ visibility: e.FAKE_GH_VISIBILITY ?? "PUBLIC" });
 else if (has("repo", "view")) process.exitCode = e.FAKE_GH_NO_PAGES ? 1 : 0;
 else if (has("api") && a[1] !== "-X" && /^repos\\/.*\\/pages$/.test(a[1])) process.exitCode = e.FAKE_GH_PAGES_ENABLED ? 0 : 1;
@@ -664,7 +665,12 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     const show = (p) => git(["show", `main:${p}`], remote).stdout;
     return { root, remote, state, config, page, run, calls, files, show };
   };
-  const PUB = (t, extra = []) => ["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", "--pr", "7", "--head", HEAD, "--accept-warning", ...extra];
+  // The id of the warning `decide` shows now, as the agent would pass it back; a placeholder when
+  // there is no warning (the run is refused before the id is looked at).
+  const idNow = (t, env = {}) => JSON.parse(t.run(["decide", "7"], env).stdout).warningId ?? "0".repeat(12);
+  const ACCEPT = (t, env) => ["--accept-warning", idNow(t, env)];
+  const PUB_BARE = (t, extra = []) => ["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-summary", "--pr", "7", "--head", HEAD, ...extra];
+  const PUB = (t, extra = [], env) => PUB_BARE(t, [...ACCEPT(t, env), ...extra]);
   const URL = "https://octo.github.io/explainers/acme/app/pr-7-summary.html";
   const commentCalls = (t) => t.calls().filter((c) => c[0] === "pr" && c[1] === "comment");
 
@@ -760,21 +766,32 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     git(["add", "stray.txt"], clone);
     git(["commit", "-m", "stray local commit"], clone);
     writeFileSync(join(clone, "untracked.txt"), "y");
-    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-expert", "--pr", "7", "--head", HEAD, "--accept-warning"]).status, 0);
+    assert.equal(t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "pr-7-expert", "--pr", "7", "--head", HEAD, ...ACCEPT(t)]).status, 0);
     assert.deepEqual(t.files().sort(), ["acme/app/pr-7-expert.html", "acme/app/pr-7-summary.html"].sort());
     assert.ok(!git(["log", "--format=%s", "main"], t.remote).stdout.includes("stray"));
     assert.ok(!existsSync(join(clone, "untracked.txt")));
   });
   test("publish refuses when the gated repo is not the owner/repo it publishes to", () => {
     const t = setup();
-    const r = t.run(["publish", t.page, "--owner", "corp", "--repo", "secret", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD, "--accept-warning"]);
+    const r = t.run(["publish", t.page, "--owner", "corp", "--repo", "secret", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD, ...ACCEPT(t)]);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^local .*acme\/app, not corp\/secret/);
     assert.equal(git(["rev-list", "--all", "--count"], t.remote).stdout.trim(), "0");
   });
+  test("a fork PR publishes only under its base repo, never the head repo's name", () => {
+    const t = setup();
+    const forkArgs = (owner) => ["publish", t.page, "--owner", owner, "--repo", "app", "--key", "pr-7-summary", "--target", "https://github.com/acme/app/pull/7", "--pr", "7", "--head", HEAD, ...ACCEPT(t)];
+    const r = t.run(forkArgs("fork"), { FAKE_GH_FORK: "1" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*PR is in acme\/app.*not fork\/app/);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(commentCalls(t), []);
+    // the base repo itself still publishes, in any case
+    assert.match(t.run(forkArgs("ACME"), { FAKE_GH_FORK: "1" }).stdout, /^published /);
+  });
   test("the owner/repo comparison ignores case", () => {
     const t = setup();
-    assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD, "--accept-warning"]).stdout, /^published /);
+    assert.match(t.run(["publish", t.page, "--owner", "ACME", "--repo", "App", "--key", "k", "--target", "https://github.com/acme/app/pull/1", "--head", HEAD, ...ACCEPT(t)]).stdout, /^published /);
   });
   test("publish refuses --pr N with a non-PR target, and comments nothing", () => {
     const t = setup();
@@ -807,6 +824,33 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
       assert.equal(readFileSync(join(parent, "untracked.txt"), "utf8"), "keep me");
       assert.equal(git(["rev-parse", "HEAD"], parent).stdout, head);
       assert.deepEqual(t.files(), ["acme/app/pr-7-summary.html"]);
+    });
+  }
+  // git reads these from the environment and then acts on the repo they name, whatever -C says.
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"]) {
+    test(`an inherited ${name} never makes publish act on another repo`, () => {
+      const t = setup();
+      const sentinel = join(t.root, "sentinel");
+      mkdirSync(sentinel);
+      git(["init", "-b", "main"], sentinel);
+      git(["remote", "add", "origin", "https://example.invalid/sentinel.git"], sentinel);
+      writeFileSync(join(sentinel, "tracked.txt"), "t");
+      git(["add", "."], sentinel);
+      git(["commit", "-m", "init"], sentinel);
+      writeFileSync(join(sentinel, "untracked.txt"), "keep me");
+      const head = git(["rev-parse", "HEAD"], sentinel).stdout;
+      const value = { GIT_DIR: join(sentinel, ".git"), GIT_WORK_TREE: sentinel, GIT_INDEX_FILE: join(sentinel, ".git", "index"),
+        GIT_COMMON_DIR: join(sentinel, ".git"), GIT_OBJECT_DIRECTORY: join(sentinel, ".git", "objects"),
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: join(sentinel, ".git", "objects"), GIT_NAMESPACE: "other" }[name];
+      const r = t.run(PUB(t), { [name]: value });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^published /);
+      assert.equal(git(["remote", "get-url", "origin"], sentinel).stdout.trim(), "https://example.invalid/sentinel.git");
+      assert.equal(git(["rev-parse", "HEAD"], sentinel).stdout, head);
+      assert.equal(readFileSync(join(sentinel, "untracked.txt"), "utf8"), "keep me");
+      assert.equal(git(["status", "--porcelain"], sentinel).stdout.trim(), "?? untracked.txt");
+      assert.deepEqual(t.files(), ["acme/app/pr-7-summary.html"]);
+      assert.equal(git(["rev-list", "--count", "main"], t.remote).stdout.trim(), "1");
     });
   }
   test("publish refuses when --pr and a PR --target name different PRs", () => {
@@ -878,19 +922,49 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
   });
   test("--target overrides the PR the gates are checked against", () => {
     const t = setup();
-    const r = t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--target", "9", "--head", HEAD, "--accept-warning"]);
+    const r = t.run(["publish", t.page, "--owner", "acme", "--repo", "app", "--key", "k", "--target", "9", "--head", HEAD, ...ACCEPT(t)]);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(t.calls().some((c) => c[0] === "pr" && c[1] === "view" && c[2] === "9"));
   });
-  test("a warning stops the publish until the caller says it was accepted", () => {
+  test("a warning stops the publish until the caller passes that warning's id", () => {
     const t = setup();
     const env = { FAKE_GH_LABELS: JSON.stringify([{ name: "security" }]) };
-    const r = t.run(PUB(t).filter((a) => a !== "--accept-warning"), env);
+    const r = t.run(PUB_BARE(t), env);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^local .*security label.*--accept-warning/);
+    assert.match(r.stdout, /^local .*security label.*--accept-warning [0-9a-f]{12}/);
     assert.deepEqual(t.files(), []);
     assert.deepEqual(commentCalls(t), []);
-    assert.match(t.run(PUB(t), env).stdout, /^published /);
+    assert.match(t.run(PUB(t, [], env), env).stdout, /^published /);
+  });
+  test("decide gives each warning an id: the first 12 hex of the sha256 of its text", () => {
+    const t = setup();
+    const d = JSON.parse(t.run(["decide", "7"]).stdout);
+    assert.ok(d.warning);
+    assert.equal(d.warningId, createHash("sha256").update(d.warning).digest("hex").slice(0, 12));
+    const labelled = JSON.parse(t.run(["decide", "7"], { FAKE_GH_LABELS: JSON.stringify([{ name: "security" }]) }).stdout);
+    assert.notEqual(labelled.warningId, d.warningId);
+  });
+  test("a warning that changed after decide is refused, shown again with its new id, and nothing is pushed", () => {
+    const t = setup();
+    const before = idNow(t);
+    const env = { FAKE_GH_LABELS: JSON.stringify([{ name: "security" }]) };
+    const after = idNow(t, env);
+    assert.notEqual(before, after);
+    const r = t.run(PUB_BARE(t, ["--accept-warning", before]), env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local .*security label/);
+    assert.ok(r.stdout.includes(`--accept-warning ${after}`), r.stdout);
+    assert.deepEqual(t.files(), []);
+    assert.deepEqual(commentCalls(t), []);
+  });
+  test("--accept-warning needs the id: bare or malformed is a usage error", () => {
+    const t = setup();
+    for (const bad of [[], ["--unattended"], ["nonsense"], ["ABCDEF123456"], ["0123456789abcde"]]) {
+      const r = t.run(PUB_BARE(t, ["--accept-warning", ...bad]));
+      assert.equal(r.status, 2, bad.join(" "));
+      assert.match(r.stderr, /--accept-warning/);
+    }
+    assert.deepEqual(t.files(), []);
   });
   test("an unattended run never publishes, whatever was accepted", () => {
     const t = setup();
