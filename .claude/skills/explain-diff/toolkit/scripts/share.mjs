@@ -699,8 +699,10 @@ async function unpublish(args, gh = spawner('gh')) {
   const valueFlags = ['--owner', '--repo', '--key', '--pr'];
   // An ignored flag here would drop a refusal (`--unattended=true`) or leave the comment up (`--pr=7`).
   const unknown = args.some((a) => a.startsWith('--') && ![...valueFlags, '--unattended'].includes(a));
-  if (unknown || positional(args, valueFlags).length || !owner || !repo || !key || (args.includes('--pr') && !/^\d+$/.test(pr ?? ''))) {
-    console.error('usage: share.mjs unpublish --owner O --repo R --key K [--pr N]');
+  // Either of these would look for a page that can't exist, and report "no page".
+  const slip = [owner, repo, key].some((v) => v?.startsWith('--')) || /\.html$/i.test(key ?? '');
+  if (unknown || slip || positional(args, valueFlags).length || !owner || !repo || !key || (args.includes('--pr') && !/^\d+$/.test(pr ?? ''))) {
+    console.error('usage: share.mjs unpublish --owner O --repo R --key K [--pr N] (the key has no .html)');
     return 2;
   }
   if (args.includes('--unattended')) { console.error('unpublish: never take a page down unattended; run it from a session a person is in.'); return 1; }

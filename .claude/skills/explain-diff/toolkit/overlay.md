@@ -189,7 +189,7 @@ If `publish` fails because the Pages repo can't be cloned, it doesn't exist yet.
 
 Only when the user asks for it, to fix a mistake: the wrong page, or one that says too much. Never offer it because a PR merged; the page is still accurate and its link should keep working.
 
-Work out `<owner>`, `<repo>` and `<key>` as in "Write and open", or read them from the page's URL, which ends in `/<owner>/<repo>/<key>.html`. Then ask exactly one question, "Take down `<url>` and delete its comment on PR <n>?" (leave out the comment when there's no PR), and only on a yes run:
+Work out `<owner>`, `<repo>` and `<key>` as in "Write and open", or read them from the page's URL, which ends in `/<owner>/<repo>/<key>.html` (the key leaves out `.html`). Then ask exactly one question, "Take down `<url>` and delete its comment on PR <n>?" (leave out the comment when there's no PR), and only on a yes run:
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/toolkit/scripts/share.mjs" unpublish --owner <owner> --repo <repo> --key <key> [--pr <n>]

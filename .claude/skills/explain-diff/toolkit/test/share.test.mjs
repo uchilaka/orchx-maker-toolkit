@@ -1176,6 +1176,21 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.deepEqual(deletions(t), []);
   });
 
+  test("unpublish refuses a flag as a value, and a key copied with its .html", () => {
+    const t = published();
+    for (const bad of [
+      ["unpublish", "--owner", "acme", "--repo", "app", "--key", "--pr", "7"],
+      ["unpublish", "--owner", "--repo", "app", "--key", "pr-7-summary"],
+      UNPUB().map((a) => (a === "pr-7-summary" ? "pr-7-summary.html" : a)),
+    ]) {
+      const r = t.run(bad, withComments(comment(55)));
+      assert.equal(r.status, 2, `${bad.join(" ")}: ${r.stdout}`);
+      assert.match(r.stderr, /usage: share\.mjs unpublish/);
+    }
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+
   test("setup-pages refuses unattended and creates nothing", () => {
     const t = setup();
     const r = t.run(["setup-pages", "--unattended"]);
