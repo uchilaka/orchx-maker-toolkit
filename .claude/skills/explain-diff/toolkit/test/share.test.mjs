@@ -1053,6 +1053,7 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^no page at https:/);
     assert.ok(r.stdout.includes(URL));
+    assert.match(r.stdout, /rotate that secret/);
     assert.equal(commitCount(t), commits);
     assert.deepEqual(deletions(t), [DELETE_55]);
   });
