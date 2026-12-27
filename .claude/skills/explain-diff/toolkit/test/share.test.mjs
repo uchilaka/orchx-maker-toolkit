@@ -1193,6 +1193,14 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.deepEqual(deletions(t), []);
   });
 
+  // `publish` comments again when it can't read the comments, so there can be two.
+  test("unpublish deletes every copy of its comment, line ending or not", () => {
+    const t = published();
+    const r = t.run(UNPUB(), withComments(comment(55), comment(56, { body: `Explainer page for this PR: ${URL}\r\n` })));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(deletions(t).map((c) => c.at(-1).split("/").at(-1)), ["55", "56"]);
+  });
+
   test("setup-pages refuses unattended and creates nothing", () => {
     const t = setup();
     const r = t.run(["setup-pages", "--unattended"]);
