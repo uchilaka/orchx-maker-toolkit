@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0-alpha] - 2026-12-26
+
 ### Added
 - **`/explain-diff`:** vendored from [Chris-Graffagnino/explain-diff](https://github.com/Chris-Graffagnino/explain-diff) (MIT, by Chris Graffagnino) via `git subtree --squash` at upstream commit `fec8132`, so upstream updates can be pulled later. Listed in the `orchx-maker` plugin.
 - **`/explain-diff` attaches its page to the PR:** `share.mjs artifact` publishes the page as a GitHub pull request artifact, after your yes, on private repos too, since only people who can see the PR can see it. GitHub doesn't load the diagram library there, so the diagrams are drawn into the copy first. The artifact is tied to the commit the page explains, and refused if the PR has moved on. A warning (a public repo, someone else's PR, a security label) has to be accepted first. It needs the `gh-pr-artifact` extension (a GitHub preview), which it never installs; without it the page stays local.
