@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig, PlaybookError } from './config.mjs';
 import { problems } from './document.mjs';
-import { draftPath, find, slug } from './library.mjs';
+import { draftPath, find } from './library.mjs';
 import { destinations, publish } from './publish.mjs';
 
 export const USAGE = `usage: playbook.mjs <command>
@@ -48,7 +48,7 @@ export async function run(argv, ctx) {
       case 'where': {
         if (![undefined, 'user', 'project'].includes(values.scope)) throw new PlaybookError('--scope is user or project');
         const title = rest.join(' ');
-        if (!slug(title)) throw new PlaybookError('give the playbook a title');
+        if (!title.trim()) throw new PlaybookError('give the playbook a title');
         print(draftPath(title, { scope: values.scope, cwd, env, config }));
         return 0;
       }

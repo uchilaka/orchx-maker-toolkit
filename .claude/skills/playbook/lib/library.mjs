@@ -1,11 +1,20 @@
 // Where playbooks live: which file a new one goes in, and which existing ones match.
 import fs from 'node:fs';
 import path from 'node:path';
-import { expand } from './config.mjs';
+import { expand, PlaybookError } from './config.mjs';
 import { parse } from './document.mjs';
 
 export const slug = (title) =>
   title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9\s-]/g, '').trim().replace(/[\s-]+/g, '-').slice(0, 80);
+
+// Every generated file name goes through here: a title nothing would name a file with
+// (no letters or digits after the slug strips the rest, as for non-Latin titles) fails
+// loudly instead of quietly writing a hidden ".md" that later titles collide with.
+export const fileName = (title) => {
+  const s = slug(title);
+  if (!s) throw new PlaybookError(`"${title}" has no letters or digits to name a file with`);
+  return `${s}.md`;
+};
 
 // The checkout holding `cwd`, and the name of its main repo. A worktree's .git is a file
 // pointing into the main repo, so its drafts are filed under that repo's name.
@@ -26,7 +35,7 @@ export function draftPath(title, { scope, cwd, env, config }) {
   const folder = p
     ? config.project_drafts.replaceAll('{repo}', p.repo).replaceAll('{project}', p.name)
     : config.user_drafts;
-  return path.join(expand(folder, env), `${slug(title)}.md`);
+  return path.join(expand(folder, env), fileName(title));
 }
 
 const list = (dir) => {

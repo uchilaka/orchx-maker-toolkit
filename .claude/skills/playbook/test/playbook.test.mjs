@@ -155,6 +155,23 @@ test('user scope, and folders outside a repo, use the user location', async () =
   assert.equal((await cli(['where', 'X'], { cwd: home })).out, `${home}/playbooks/x.md\n`);
 });
 
+test('a title with nothing to slug is refused, not turned into a hidden ".md"', async () => {
+  assert.match((await cli(['where'])).out, /give the playbook a title/);
+  const { status, out } = await cli(['where', '日本語の手順']);
+  assert.equal(status, 2);
+  assert.match(out, /name a file/);
+});
+
+test('publishing refuses a title with nothing to slug, and writes nothing', async () => {
+  configure('destinations:\n  blog:\n    type: folder\n    path: ~/blog/posts\n');
+  const { status, out } = await publish(good('日本語の手順'), 'blog', '--commit');
+  assert.equal(status, 2);
+  assert.match(out, /name a file/);
+  assert.ok(!fs.existsSync(path.join(home, 'blog/.md')));
+  assert.equal((await publish(good('🚀✨'), 'gist', '--commit')).status, 2);
+  assert.deepEqual(gistVerbs(), []);
+});
+
 // --- find
 
 test('ranks a title match above a passing mention', async () => {

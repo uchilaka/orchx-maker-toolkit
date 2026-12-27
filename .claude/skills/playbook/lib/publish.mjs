@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { expand, PlaybookError } from './config.mjs';
 import { parse } from './document.mjs';
-import { slug } from './library.mjs';
+import { fileName } from './library.mjs';
 import * as notionPage from './notion.mjs';
 
 const hash = (text) => createHash('sha256').update(text.trim()).digest('hex');
@@ -26,7 +26,7 @@ const KINDS = {
       if (!r.ok) throw new PlaybookError(`gh ${args[0]} ${args[1]} failed: ${r.err ?? ''}`.trim());
       return r.out;
     };
-    const name = (doc) => `${slug(doc.title)}.md`;
+    const name = (doc) => fileName(doc.title);
     return {
       about: `${d.public ? 'public' : 'secret'} GitHub gist${d.public ? '' : ' (anyone with the link can read it)'}`,
       notReady: () => (exec('gh', ['auth', 'status']).ok ? null : 'gh is not signed in'),
@@ -61,7 +61,7 @@ const KINDS = {
   },
 
   folder: (d, { env }) => {
-    const target = (doc) => path.join(expand(d.path, env), `${slug(doc.title)}.md`);
+    const target = (doc) => path.join(expand(d.path, env), fileName(doc.title));
     return {
       about: `file in ${d.path}; committing and deploying it stays with you`,
       notReady: () => null,
