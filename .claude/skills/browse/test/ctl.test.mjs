@@ -9,6 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, read
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SERVER_FILES } from "../registry.mjs";
 import { SKILL_DIR, fixtureTree, startServer, rawGet } from "./helpers.mjs";
 
 const CTL = join(SKILL_DIR, "browse-ctl.mjs");
@@ -306,7 +307,7 @@ describe("browse-ctl.mjs", { timeout: 60_000 }, () => {
     function oldServerCopy() {
       const dir = join(tree.root, "old-skill");
       mkdirSync(dir);
-      copyFileSync(join(SKILL_DIR, "registry.mjs"), join(dir, "registry.mjs"));
+      for (const f of SERVER_FILES) copyFileSync(join(SKILL_DIR, f), join(dir, f));
       writeFileSync(join(dir, "serve-md.mjs"), readFileSync(join(SKILL_DIR, "serve-md.mjs"), "utf8") + "\n// older\n");
       return join(dir, "serve-md.mjs");
     }
