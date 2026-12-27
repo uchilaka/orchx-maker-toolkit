@@ -53,7 +53,11 @@ export function parseYaml(text) {
     }
     if (value.startsWith('[')) {
       if (!value.endsWith(']')) fail();
-      map[key] = value.slice(1, -1).split(',').map((v) => v.trim()).filter(Boolean).map(scalar);
+      const items = value.slice(1, -1).split(',').map((v) => v.trim()).filter(Boolean).map(scalar);
+      // A quoted item holding a comma would have split into unbalanced pieces, and
+      // scalar() returns undefined for those: refuse rather than carry a hole.
+      if (items.includes(undefined)) fail();
+      map[key] = items;
     } else if (/^[{|>&*!]/.test(value)) fail();
     else map[key] = scalar(value) ?? fail();
     open.push({ indent, map: null });

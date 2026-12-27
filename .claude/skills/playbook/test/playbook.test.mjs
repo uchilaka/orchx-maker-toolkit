@@ -122,13 +122,13 @@ const publish = (text, to, ...flags) =>
 // --- config
 
 test('reads nested maps, scalars and lists, and drops comments', () => {
-  assert.deepEqual(parseYaml('a: 1 # note\nb:\n  c: "x: y"\n  d: true\n  e: [p, q]\nf: https://x.test/#top\n'), {
+  assert.deepEqual(parseYaml('a: 1 # note\nb:\n  c: "x: y"\n  d: true\n  e: [p, \'q\']\nf: https://x.test/#top\n'), {
     a: 1, b: { c: 'x: y', d: true, e: ['p', 'q'] }, f: 'https://x.test/#top',
   });
 });
 
 test('refuses YAML it would misread', () => {
-  for (const bad of ['a: "open', 'a: {b: 1}', 'a: |', 'a: 1\n  b: 2', 'a: 1\na: 2', '- a']) {
+  for (const bad of ['a: "open', 'a: {b: 1}', 'a: |', 'a: 1\n  b: 2', 'a: 1\na: 2', '- a', "a: [x, 'b,c']"]) {
     assert.throws(() => parseYaml(bad), /line \d/, bad);
   }
 });
