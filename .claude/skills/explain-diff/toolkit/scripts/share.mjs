@@ -503,8 +503,10 @@ export function withNoindex(html) {
 // dir: the sync below resets and cleans, and must never reach a parent repo.
 // The variables that name a repo are dropped too: git honors them over `-C` and
 // over discovery, so an inherited GIT_DIR would point every command here at
-// another repo, and `isOwnRepo` would pass.
-const REPO_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE'];
+// another repo, and `isOwnRepo` would pass. So are the ones that change how a path is
+// matched, or `unpublish` could miss its page or remove another.
+const REPO_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE',
+  'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
 const cloneEnv = (dir) => {
   const parent = dirname(dir);
   const env = { ...process.env, GIT_CEILING_DIRECTORIES: existsSync(parent) ? realpathSync(parent) : parent };

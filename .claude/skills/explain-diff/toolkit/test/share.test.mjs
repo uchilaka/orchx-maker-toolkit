@@ -1138,6 +1138,17 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.deepEqual(deletions(t), [["api", "-X", "DELETE", "repos/Acme/app/issues/comments/55"]]);
   });
 
+  test("inherited git pathspec settings don't change which page unpublish removes", () => {
+    const t = published();
+    const r = t.run(UNPUB([]), { GIT_LITERAL_PATHSPECS: "1" });
+    assert.match(r.stdout, /^unpublished /, r.stderr);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+    const other = setup();
+    assert.equal(other.run(cased(PUB(other))).status, 0);
+    assert.equal(other.run(UNPUB([]), { GIT_ICASE_PATHSPECS: "1" }).status, 1);
+    assert.deepEqual(other.files(), ["Acme/app/pr-7-summary.html"]);
+  });
+
   test("setup-pages refuses unattended and creates nothing", () => {
     const t = setup();
     const r = t.run(["setup-pages", "--unattended"]);
