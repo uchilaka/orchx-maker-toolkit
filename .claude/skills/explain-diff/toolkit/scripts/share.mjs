@@ -711,7 +711,9 @@ async function unpublish(args, gh = spawner('gh')) {
   const file = `:(literal)${owner}/${repo}/${key}.html`;
   // Asked of git, not the disk: macOS would find the file under another casing.
   if (clone.git(['ls-files', '--', file]).trim() !== '') {
-    clone.git(['rm', '--quiet', '--', file]);
+    // `--cached`, because two pages that differ only in case share one file on macOS, and
+    // git then refuses. The next sync cleans up the file this leaves.
+    clone.git(['rm', '--quiet', '--cached', '--', file]);
     commitAndPush(clone, `unpublish: ${owner}/${repo} ${key}`);
     console.log(`unpublished ${url}`);
   } else {

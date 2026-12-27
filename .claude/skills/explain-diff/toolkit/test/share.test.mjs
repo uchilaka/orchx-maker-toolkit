@@ -1149,6 +1149,22 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.deepEqual(other.files(), ["Acme/app/pr-7-summary.html"]);
   });
 
+  // Only fails on a disk that ignores case, such as macOS's, where the two are one file.
+  test("unpublish removes the right page when two differ only in case", () => {
+    const t = published();
+    const other = join(t.root, "other.html");
+    writeFileSync(other, "another page");
+    const sha = git(["hash-object", "-w", other], t.remote).stdout.trim();
+    git(["read-tree", "main"], t.remote);
+    git(["update-index", "--add", "--cacheinfo", `100644,${sha},Acme/app/pr-7-summary.html`], t.remote);
+    const tree = git(["write-tree"], t.remote).stdout.trim();
+    git(["update-ref", "refs/heads/main", git(["commit-tree", tree, "-p", "main", "-m", "both"], t.remote).stdout.trim()], t.remote);
+    assert.equal(t.files().length, 3);
+    const r = t.run(cased(UNPUB([])));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html", "acme/app/pr-7-summary.html"]);
+  });
+
   test("setup-pages refuses unattended and creates nothing", () => {
     const t = setup();
     const r = t.run(["setup-pages", "--unattended"]);
