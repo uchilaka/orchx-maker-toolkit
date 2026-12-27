@@ -199,7 +199,7 @@ It removes the page from the Pages repo, then deletes the comment `publish` left
 
 Report what it prints: `unpublished <url>`, or `no page at <url>` when there was nothing to remove. If it exits 1 naming a page that differs only in upper and lower case, nothing was removed: show the user that path, ask again, and only on a yes run it with that spelling. Pass on any comment link it gives on stderr: that comment is still up.
 
-**Always tell the user the page isn't erased.** Its content is still in the Pages repo's git history and may be cached, so if it held a secret, the secret has to be rotated. Don't offer to rewrite the history or force-push.
+**Always tell the user the page isn't erased.** Its content is still in the Pages repo's git history and may be cached, so if it held a secret, the secret has to be rotated. Don't offer to rewrite the history or force-push. A copy attached to the PR isn't touched either: if there is one, say it's still there and has to be removed on GitHub.
 
 ### Report
 
