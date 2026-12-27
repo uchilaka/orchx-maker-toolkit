@@ -696,7 +696,10 @@ async function publish(args, gh = spawner('gh')) {
 // it rewrite the Pages repo's history, so it can't undo a leak, and it says so.
 async function unpublish(args, gh = spawner('gh')) {
   const [owner, repo, key, pr] = ['owner', 'repo', 'key', 'pr'].map((n) => flag(args, n));
-  if (positional(args, ['--owner', '--repo', '--key', '--pr']).length || !owner || !repo || !key || (args.includes('--pr') && !/^\d+$/.test(pr ?? ''))) {
+  const valueFlags = ['--owner', '--repo', '--key', '--pr'];
+  // An ignored flag here would drop a refusal (`--unattended=true`) or leave the comment up (`--pr=7`).
+  const unknown = args.some((a) => a.startsWith('--') && ![...valueFlags, '--unattended'].includes(a));
+  if (unknown || positional(args, valueFlags).length || !owner || !repo || !key || (args.includes('--pr') && !/^\d+$/.test(pr ?? ''))) {
     console.error('usage: share.mjs unpublish --owner O --repo R --key K [--pr N]');
     return 2;
   }

@@ -1165,6 +1165,17 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html", "acme/app/pr-7-summary.html"]);
   });
 
+  test("unpublish refuses a flag it doesn't know, or --pr with no number, and touches nothing", () => {
+    const t = published();
+    for (const extra of [["--pr=7"], ["--unattended=true"], ["--force"], ["--pr"]]) {
+      const r = t.run(UNPUB(extra), withComments(comment(55)));
+      assert.equal(r.status, 2, extra.join(" "));
+      assert.match(r.stderr, /usage: share\.mjs unpublish/);
+    }
+    assert.equal(t.files().length, 2);
+    assert.deepEqual(deletions(t), []);
+  });
+
   test("setup-pages refuses unattended and creates nothing", () => {
     const t = setup();
     const r = t.run(["setup-pages", "--unattended"]);
