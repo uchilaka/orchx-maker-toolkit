@@ -4,7 +4,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync, chmodSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync, chmodSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1090,6 +1090,12 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     assert.doesNotMatch(r.stdout, /unpublished/);
     assert.match(r.stderr, /git push failed/);
     assert.deepEqual(deletions(t), []);
+    // The clone now holds a removal that was never pushed; the next run must not take it for done.
+    rmSync(join(t.remote, "hooks", "pre-receive"));
+    const again = t.run(UNPUB(), withComments(comment(55)));
+    assert.match(again.stdout, /^unpublished /, again.stderr);
+    assert.deepEqual(t.files(), ["acme/app/pr-7-expert.html"]);
+    assert.deepEqual(deletions(t), [DELETE_55]);
   });
   test("unpublish takes the key literally, never as a pattern", () => {
     const t = published();
@@ -1200,6 +1206,15 @@ else if (has("api", "-X", "DELETE")) process.exitCode = e.FAKE_GH_DELETE_FAIL ? 
     const r = t.run(UNPUB(), withComments(comment(55), comment(56, { body: `Explainer page for this PR: ${URL}\r\n` })));
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(deletions(t).map((c) => c.at(-1).split("/").at(-1)), ["55", "56"]);
+  });
+
+  test("unpublish fails, and claims nothing, when the Pages repo can't be cloned", () => {
+    const t = setup();
+    const r = t.run(UNPUB(), { EXPLAIN_DIFF_PAGES_REMOTE: join(t.root, "missing.git"), ...withComments(comment(55)) });
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /couldn't clone/);
+    assert.deepEqual(deletions(t), []);
   });
 
   test("setup-pages refuses unattended and creates nothing", () => {
