@@ -34,6 +34,8 @@ export function parse(text) {
 }
 
 const OCTET = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)';
+// TODO(LAR-850): SKILL.md says leave hostnames out, but nothing here catches them;
+// needs patterns that don't false-positive on ordinary URLs (.local, .ts.net, os.hostname()).
 const PRIVATE = {
   'email address': /[\w.+-]+@[\w-]+\.[\w.-]+/,
   'home folder': /(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/]\w+/,

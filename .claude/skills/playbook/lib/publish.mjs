@@ -45,6 +45,8 @@ const KINDS = {
   },
 
   notion: (d, { env, notion, exportDiagrams }) => {
+    // TODO(LAR-851): which token may be used is enforced by SKILL.md only; nothing stops a
+    // caller from handing notion() a token no destination's token_env named.
     const api = () => notion(env[d.token_env]);
     return {
       about: 'Notion page, visible to whoever can see its parent page',

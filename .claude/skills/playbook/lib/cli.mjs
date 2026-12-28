@@ -68,6 +68,8 @@ export async function run(argv, ctx) {
         return 0;
       }
       case 'publish': {
+        // TODO(LAR-849): preview and --commit are separate runs, so what was approved isn't
+        // provably what ships; bind --commit to a --expect <sha> printed by the preview.
         const f = file();
         const text = read(f);
         const known = destinations(config, ctx);
