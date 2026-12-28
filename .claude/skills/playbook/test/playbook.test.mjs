@@ -262,6 +262,13 @@ test('the shell sample rule can be turned off', async () => {
   assert.equal((await check('# T\n\n```sh\nls\n```\n')).status, 0);
 });
 
+test('SKILL.md passes paths to zsh -lic as arguments, never inside its quoted script', () => {
+  // A path containing a ' cannot be interpolated into '…' without breaking it open,
+  // so the documented form must take the path as a positional argument instead.
+  const md = fs.readFileSync(new URL('../SKILL.md', import.meta.url), 'utf8');
+  assert.match(md, /zsh -lic '[^']*"\$1"[^']*' _ "\$file"/);
+});
+
 // --- destinations
 
 test('says what is ready without showing tokens', async () => {
