@@ -256,6 +256,17 @@ test('a destination type it does not know is an error', async () => {
   assert.equal((await cli(['destinations'])).status, 2);
 });
 
+test('a gist public flag that is not a real boolean is refused', async () => {
+  for (const bad of ['no', '"false"', 0]) {
+    configure(`destinations:\n  pub:\n    type: gist\n    public: ${bad}\n`);
+    const { status, out } = await cli(['destinations']);
+    assert.equal(status, 2, String(bad));
+    assert.match(out, /public must be true or false/);
+  }
+  configure('destinations:\n  pub:\n    type: gist\n    public: true\n');
+  assert.match((await cli(['destinations'])).out, /^pub .*public GitHub gist/m);
+});
+
 // --- publish
 
 test('only previews until --commit', async () => {

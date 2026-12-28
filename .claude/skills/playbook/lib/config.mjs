@@ -98,6 +98,10 @@ export function loadConfig(env) {
     const missing = { notion: ['parent', 'token_env'], folder: ['path'], manual: ['url'], gist: [] }[d.type]
       .filter((key) => !d[key]);
     if (missing.length) throw new PlaybookError(`${file}: destination "${name}" needs ${missing.join(' and ')}`);
+    // 'no' and 'false' are strings here, and a truthy string would quietly publish a secret gist.
+    if (d.type === 'gist' && 'public' in d && typeof d.public !== 'boolean') {
+      throw new PlaybookError(`${file}: destination "${name}" public must be true or false`);
+    }
   }
   for (const [label, pattern] of Object.entries(config.private)) {
     try {
