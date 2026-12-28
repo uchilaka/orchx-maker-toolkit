@@ -219,6 +219,33 @@ test('names a token without printing it', async () => {
   assert.ok(!out.includes('abcdefgh'));
 });
 
+test('catches evasions of the private scan', async () => {
+  const cases = [
+    ['Mail alice\\@example.com', 'email'], // markdown-escaped @
+    ['Mail alice&#64;example.com', 'email'], // HTML entity @
+    ['Mail alice%40example.com', 'email'], // percent-encoded @
+    ['export TOKEN_ghp_abcdefgh12345678', 'token'], // no word boundary before the prefix
+    ['ghs_abcdefgh12345678 works too', 'token'], // app/server/user GitHub tokens
+    ['ghu_abcdefgh12345678 works too', 'token'],
+    ['AKIAABCDEFGH1234567890', 'token'], // AWS access key id
+    ['-----BEGIN OPENSSH PRIVATE KEY-----', 'private key'],
+    ['Copy from C:\\Users\\bob\\secrets.txt', 'home folder'], // Windows home folder
+    ['Copy from \\\\server\\home\\alice\\x', 'home folder'], // UNC path under a home share
+  ];
+  for (const [line, word] of cases) {
+    const { out } = await check(good('T', `\n${line}\n`));
+    assert.match(out, new RegExp(word), line);
+  }
+});
+
+test('near misses survive the hardened scan', async () => {
+  for (const line of [
+    'Mitigate the risk-management task.', // 'sk-' inside a word is not a key
+    'Set C:\\:\\ and run C:/tools/build.exe', // drive colons without a home folder
+    'Docs at https://x.test/users and /etc/hosts', // a bare 'users', no home folder
+  ]) assert.equal((await check(good('T', `\n${line}\n`))).status, 0, line);
+});
+
 test('allows near misses', async () => {
   assert.equal((await check(good('T', '\nRuby 3.4.7 lives in ~/.local, see step-12.\n'))).status, 0);
 });

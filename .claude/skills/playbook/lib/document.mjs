@@ -36,10 +36,18 @@ export function parse(text) {
 const OCTET = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)';
 const PRIVATE = {
   'email address': /[\w.+-]+@[\w-]+\.[\w.-]+/,
-  'home folder': /(?:\/Users|\/home)\/\w+/,
+  'home folder': /(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/]\w+/,
   'IP address': RegExp(`(?<!\\d\\.?)${OCTET}(?:\\.${OCTET}){3}(?!\\.?\\d)`),
-  token: /\b(?:ntn_|secret_|pst_|sk-|ghp_|github_pat_|xox[abp]-)[\w-]{8,}/,
+  // No \b before the prefixes: `_` is a word character, so TOKEN_ghp_… would slip past one.
+  token: /(?<![0-9A-Za-z-])(?:ntn_|secret_|pst_|sk-|ghp_|gh[ous]_|github_pat_|xox[abp]-)[\w-]{8,}|AKIA[0-9A-Z]{16}/,
+  'private key': /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 };
+// Disguises for the same private detail: an @ encoded as an HTML entity or %40, and markdown
+// backslash escapes (alice\@example.com, example\.com). Scanned in addition to the raw line,
+// never instead of it, so a pattern anchored on the original text still sees it.
+const flat = (line) => line
+  .replace(/&#x0*40;|&#0*64;|%40/gi, '@')
+  .replace(/\\([^\w\\])/g, '$1');
 const SHELL = ['bash', 'sh', 'zsh', 'shell', 'console'];
 const LABEL = /^\s*# where: \S.* \| who: \S.* \| secrets: \S.* \| does: \S/;
 
@@ -52,7 +60,10 @@ export function problems(text, config) {
   const patterns = { ...PRIVATE };
   for (const [label, pattern] of Object.entries(config.private)) patterns[label] = RegExp(pattern);
   doc.lines.forEach((line, i) => {
-    for (const [label, pattern] of Object.entries(patterns)) if (pattern.test(line)) found.push(`line ${i + 1}: ${label}`);
+    const hidden = flat(line);
+    for (const [label, pattern] of Object.entries(patterns)) {
+      if (pattern.test(line) || (hidden !== line && pattern.test(hidden))) found.push(`line ${i + 1}: ${label}`);
+    }
     if (line.includes('[CONFIRM')) found.push(`line ${i + 1}: an open [CONFIRM: …] question`);
   });
   if (config.shell_sample_label) {

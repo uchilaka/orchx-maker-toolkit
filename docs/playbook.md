@@ -6,7 +6,7 @@ The `playbook` skill turns what a session just worked out into a playbook someon
 ## Features
 - **Looks before it writes:** searches the project, a personal folder, installed skills and any folders you list.
 - **No guesses:** anything the session didn't show is written as `[CONFIRM: …]`, and publishing stops while one is left.
-- **Private details stop a publish:** email addresses, home folders, IP addresses, tokens and your own patterns, plus shell samples that don't say where they run.
+- **Private details stop a publish:** the scan catches common forms of email addresses, home folders (POSIX and Windows), IP addresses, vendor tokens and private-key blocks, plus your own patterns and shell samples that don't say where they run. It catches patterns, not judgment, and an author can hide anything it misses — reread the draft before publishing.
 - **Destinations you configure:** a GitHub gist, a Notion page, a blog's content folder, or paste-it-yourself steps for editors such as Substack's.
 - **Safe to run again:** it updates the same published copy, and stops if someone edited that copy.
 
