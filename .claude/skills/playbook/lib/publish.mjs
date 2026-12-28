@@ -52,7 +52,11 @@ const KINDS = {
       read: (last) => notionPage.read(api(), last.id),
       write: (doc, last) => withTemp(async (dir) => {
         const count = doc.fences.filter((f) => f.lang === 'mermaid').length;
-        const files = count ? exportDiagrams(doc.file, dir) : [];
+        // Export from the exact bytes that were scanned, written out to the temp dir,
+        // so nothing re-reads the source file and races a later edit of it.
+        const copy = path.join(dir, path.basename(doc.file));
+        fs.writeFileSync(copy, doc.text);
+        const files = count ? exportDiagrams(copy, dir) : [];
         if (files.length !== count) throw new PlaybookError(`exported ${files.length} of ${count} diagrams`);
         const images = files.map((f) => ({ name: path.basename(f), bytes: fs.readFileSync(f) }));
         return notionPage.write(api(), { page: last, parent: d.parent, title: doc.title, text: doc.text, images });
@@ -116,8 +120,9 @@ function saveRecord(env, key, record) {
   fs.renameSync(`${file}.tmp`, file);
 }
 
-export async function publish(file, dest, { commit, overwrite, env, print }) {
-  const text = fs.readFileSync(file, 'utf8');
+// Takes the already-read text: the scan and the publish must run on the same bytes, so
+// this reads the file no further. Diagrams export from a copy of `text` (see KINDS.notion).
+export async function publish(file, dest, { commit, overwrite, env, print, text }) {
   const doc = { ...parse(text), text, file };
   const key = `${dest.name}:${fs.realpathSync(file)}`;
   const last = loadRecords(env)[key];

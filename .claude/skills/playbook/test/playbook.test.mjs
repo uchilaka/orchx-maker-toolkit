@@ -372,6 +372,25 @@ test('a folder destination never writes through a symlink left at the target', a
   assert.ok(!fs.existsSync(escape));
 });
 
+test('diagrams export from the scanned text, not a re-read of the source file', async () => {
+  configure(NOTION);
+  const base = good('Race', DIAGRAM);
+  const file = write(path.join(root, 'race.md'), base);
+  let seen;
+  const racing = (f, dir) => {
+    // The source is edited mid-publish. The exporter must be handed a copy of the exact
+    // bytes that were scanned, so a swap between check and write can't publish unchecked.
+    fs.writeFileSync(file, `${base}\nMail ${MAIL} now.\n`);
+    seen = fs.readFileSync(f, 'utf8');
+    return [write(path.join(dir, 'd-1.png'), 'PNG')];
+  };
+  const { status } = await cli(['publish', file, '--to', 'lab', '--commit'], { exportDiagrams: racing });
+  assert.equal(status, 0);
+  assert.ok(!seen.includes(MAIL), 'the exporter read the scanned copy, not the edited file');
+  const [page] = notion.pages.values();
+  assert.ok(!page.blocks.some((b) => (b.text ?? '').includes(MAIL)), 'the edited-in email never reached Notion');
+});
+
 test('a manual destination explains the steps and sends nothing', async () => {
   configure('destinations:\n  letter:\n    type: manual\n    url: https://x.test/new\n');
   const { status, out } = await publish(good(), 'letter', '--commit');

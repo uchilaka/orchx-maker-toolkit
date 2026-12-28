@@ -33,8 +33,11 @@ export async function run(argv, ctx) {
       if (!rest[0] || !fs.statSync(f, { throwIfNoEntry: false })?.isFile()) throw new PlaybookError(`no such file: ${rest[0] ?? '(none given)'}`);
       return f;
     };
-    const failures = (f) => {
-      const list = problems(fs.readFileSync(f, 'utf8'), config);
+    // Read once per command: the scan below and the publish that follows must see the same
+    // bytes, or a file edited in between could pass a check it was never published on.
+    const read = (f) => fs.readFileSync(f, 'utf8');
+    const failures = (text) => {
+      const list = problems(text, config);
       list.forEach((p) => print(p));
       return list.length;
     };
@@ -53,7 +56,7 @@ export async function run(argv, ctx) {
         return 0;
       }
       case 'check': {
-        if (failures(file())) return 1;
+        if (failures(read(file()))) return 1;
         print('Ready to publish.');
         return 0;
       }
@@ -66,14 +69,15 @@ export async function run(argv, ctx) {
       }
       case 'publish': {
         const f = file();
+        const text = read(f);
         const known = destinations(config, ctx);
         const dest = known.find((d) => d.name === values.to);
         if (!dest) throw new PlaybookError(`no destination "${values.to ?? ''}". Known: ${known.map((d) => d.name).join(', ') || 'none'}`);
-        if (failures(f)) {
+        if (failures(text)) {
           print('Nothing published. Fix these first.');
           return 1;
         }
-        return await publish(f, dest, { ...ctx, commit: values.commit, overwrite: values.overwrite });
+        return await publish(f, dest, { ...ctx, text, commit: values.commit, overwrite: values.overwrite });
       }
       default:
         print(USAGE);
