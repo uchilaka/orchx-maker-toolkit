@@ -358,6 +358,20 @@ test("a folder gets front matter, and never replaces a file it didn't write", as
   assert.equal(fs.readFileSync(post, 'utf8'), 'mine');
 });
 
+test('a folder destination never writes through a symlink left at the target', async () => {
+  configure('destinations:\n  blog:\n    type: folder\n    path: ~/blog/posts\n');
+  const posts = path.join(home, 'blog/posts');
+  fs.mkdirSync(posts, { recursive: true });
+  // existsSync follows links, so a dangling one slips past the foreign-file check;
+  // only opening with O_EXCL keeps the first publish from creating the link's target.
+  const escape = path.join(root, 'escape.md');
+  fs.symlinkSync(escape, path.join(posts, 'restart-the-shop.md'));
+  const { status, out } = await publish(good(), 'blog', '--commit');
+  assert.equal(status, 2);
+  assert.match(out, /already there/);
+  assert.ok(!fs.existsSync(escape));
+});
+
 test('a manual destination explains the steps and sends nothing', async () => {
   configure('destinations:\n  letter:\n    type: manual\n    url: https://x.test/new\n');
   const { status, out } = await publish(good(), 'letter', '--commit');

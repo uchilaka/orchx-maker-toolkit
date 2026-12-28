@@ -72,7 +72,18 @@ const KINDS = {
         const file = last?.id ?? target(doc);
         const matter = Object.entries({ title: doc.title, ...d.front_matter }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, `---\n${matter.join('\n')}\n---\n\n${doc.body}`);
+        const text = `---\n${matter.join('\n')}\n---\n\n${doc.body}`;
+        // A first publish creates, never replaces: 'wx' opens with O_EXCL, so a symlink
+        // (even a dangling one, which existsSync and the foreign check both miss) fails
+        // instead of writing through it to wherever it points.
+        if (!last) {
+          try {
+            fs.writeFileSync(file, text, { flag: 'wx' });
+          } catch (e) {
+            if (e.code !== 'EEXIST') throw e;
+            throw new PlaybookError(`${file} is already there, perhaps as a link. Nothing published.`);
+          }
+        } else fs.writeFileSync(file, text);
         return { id: file, url: file };
       },
     };
