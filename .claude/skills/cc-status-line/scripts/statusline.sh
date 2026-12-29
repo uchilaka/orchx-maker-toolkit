@@ -38,9 +38,10 @@ fi
 cfg= snap= run=
 run_file=${ABW_STATE_DIR:-$HOME/.claude/state/agentic-backlog-worker}/run.json
 cfg_file=${ABW_CONFIG:-$HOME/.config/agentic-backlog-worker/config.yml}
-{ snap=$(<"$state"); } 2>/dev/null
-{ run=$(<"$run_file"); } 2>/dev/null
-{ cfg=$(<"$cfg_file"); } 2>/dev/null
+# -f, because opening a FIFO would wait forever.
+[ -f "$state" ] && { snap=$(<"$state"); } 2>/dev/null
+[ -f "$run_file" ] && { run=$(<"$run_file"); } 2>/dev/null
+[ -f "$cfg_file" ] && { cfg=$(<"$cfg_file"); } 2>/dev/null
 # "Over cap" only means something where the worker has run or been configured. Anywhere else
 # nothing stops at 75%, so the warning waits until the window is really running low.
 if [ -e "$run_file" ] || [ -e "$cfg_file" ]; then worker=true; else worker=false; fi
@@ -152,7 +153,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
       | def n($st): $t | map(select(.status == $st and .acknowledged != true)) | length;
         def prs: n("pr") | if . == 0 then [] elif . == 1 then ["1 PR"] else ["\(.) PRs"] end;
         # Ticket ids come from outside, and this goes to a terminal.
-        def id: .id | if type == "string" and test("^[A-Za-z0-9_-]{1,20}$") then . else "a ticket" end;
+        def id: .id | if type == "string" and test("\\A[A-Za-z0-9_-]{1,20}\\z") then . else "a ticket" end;
         n("handoff") as $asks | n("capped") as $capped
       | (if $asks == 0 then [] elif $asks == 1 then ["1 needs you"] else ["\($asks) need you"] end) as $you
       | if $run.active == true then
@@ -198,17 +199,19 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
      + (if $d7 != null and $d7.resets_at > $now and $d7.used_percentage >= $cap7 then ["d7"] else [] end)
      + (if ($ctx | num) and $ctx >= 80 then ["ctx"] else [] end)
      + ["model", "ctx", "rc", "d7"]) as $rank
-  | reduce $rank[] as $k ({used: -3, keep: []};
+  | reduce $rank[] as $k ({used: -3, keep: [], meters: []};
       if $seg[$k] == null or (.keep | index($k)) != null then .
       elif .used + 3 + ($seg[$k] | width) <= $room then .used += 3 + ($seg[$k] | width) | .keep += [$k]
       else . end)
-  | (if .keep == [] then .keep = [if $seg.h5 != null then "h5" else "model" end] else . end) as $fit
+  # Nothing fits: show one segment anyway, and count it, so no meter is added below.
+  | (if .keep == [] then (if $seg.h5 != null then "h5" else "model" end) as $k
+     | .keep = [$k] | .used = ($seg[$k] | width) else . end) as $fit
   # The meters take only space nothing else wants, 5h first.
   | (reduce ("h5", "d7") as $k ($fit; ($seg[$k + "m"] // [] | width) as $m | ($seg[$k] // [] | width) as $plain
       | if (.keep | index($k)) != null and .used - $plain + $m <= $room
         then .used += $m - $plain | .meters += [$k] else . end)) as $fit
   | [("abw", "model", "ctx", "h5", "d7", "spend", "rc") as $k | select($fit.keep | index($k) != null)
-     | $seg[if ($fit.meters // [] | index($k)) != null then $k + "m" else $k end] | paint]
+     | $seg[if ($fit.meters | index($k)) != null then $k + "m" else $k end] | paint]
   | join(" · ")'
 
 # Every open session runs this script, and idle ones report usage cached from
@@ -282,7 +285,8 @@ snapshot() {
   # Own lock and own temp file only; rmdir never touches a foreign lock's contents.
   trap '[ -e "$tmp" ] && rm -f "$tmp"; rmdir "$lock" 2>/dev/null' EXIT
 
-  { prev=$(<"$state"); } 2>/dev/null
+  prev=
+  [ -f "$state" ] && { prev=$(<"$state"); } 2>/dev/null
   # A missing, corrupt or empty snapshot self-heals instead of wedging every
   # later merge: when the merge fails, it is retried once from an empty one.
   { merge "$prev" || merge '{}'; } 2>/dev/null \

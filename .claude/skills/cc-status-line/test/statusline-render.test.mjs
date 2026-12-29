@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { lineEnv, NOW, tmpRoot, writeJson } from './helpers.mjs';
 
@@ -270,6 +271,23 @@ test('worker: a ticket id cannot put escape codes on the terminal', () => {
   assert.ok(!out.includes('owned'));
 });
 
+test('worker: a ticket id with a newline cannot split the row', () => {
+  assert.match(line({ run: active([ticket('LAR-1\n', 'running')]) }), /^abw a ticket · Opus/);
+});
+
+test('files: a FIFO where a file should be is skipped, not waited on', () => {
+  const root = tmpRoot('cc-status-line-fifo-');
+  const env = { ...lineEnv(root), ABW_STATUSLINE_FOREGROUND: '1' };
+  const snap = path.join(env.HOME, '.claude/state/statusline/rate-limits.json');
+  for (const f of [snap, path.join(env.ABW_STATE_DIR, 'run.json'), env.ABW_CONFIG]) {
+    mkdirSync(path.dirname(f), { recursive: true });
+    assert.strictEqual(spawnSync('mkfifo', [f]).status, 0);
+  }
+  const r = spawnSync('bash', [SCRIPT], { input: '{"model":{"display_name":"M"}}', encoding: 'utf8', env, timeout: 5000 });
+  assert.strictEqual(r.error, undefined);
+  assert.match(r.stdout, /^M · 5h/);
+});
+
 test('worker: a run file larger than one argument may be still renders', () => {
   const many = Array.from({ length: 4000 }, (_, i) => ticket(`LAR-${i}`, 'queued', { reason: 'x'.repeat(60) }));
   assert.match(line({ run: active([ticket('LAR-9999', 'running'), ...many]) }), /^abw LAR-9999 ·/);
@@ -287,6 +305,14 @@ test('fit: never wider than COLUMNS - 4, at any width from 30 columns', () => {
         if (cols >= 50) assert.match(out, /5h /, `${cols}: ${out}`);
       }
     }
+  }
+});
+
+test('fit: a fallback segment never gains a meter it has no room for', () => {
+  const payload = { model: { display_name: 'A model with a very long name' }, cost: { total_api_duration_ms: 1 } };
+  const limits = { five_hour: w(91, NOW + 2 * HOUR) };
+  for (const cols of [12, 16, 20, 24]) {
+    assert.strictEqual(line({ cols, ctx: null, rc: null, limits, payload }).split(' ↻')[0], '5h 91% running low', `${cols}`);
   }
 });
 
