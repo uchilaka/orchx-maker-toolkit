@@ -39,6 +39,8 @@ export function toNotion(text) {
   const { body } = parse(text);
   const { lines, fences } = parse(body);
   const diagrams = fences.filter((f) => f.lang === 'mermaid');
+  // Reverse order on purpose: every splice shifts the line indices after it, so
+  // handling the later fences first keeps each earlier fence's f.start valid.
   diagrams.map((f, n) => ({ f, n })).reverse().forEach(({ f, n }) => {
     const source = lines.slice(f.start, f.end + 1);
     lines.splice(f.start, source.length, `${MARKER}${n}`, '', '<toggle>', 'Diagram source', '', ...source, '</toggle>');
