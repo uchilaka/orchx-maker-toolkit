@@ -35,4 +35,4 @@ That sets `statusLine` in `~/.claude/settings.json` if you have none, and symlin
 ln -s "$PWD/.claude/skills/cc-status-line" ~/.claude/skills/cc-status-line
 ```
 
-**Moving from the worker's copy:** the script used to live in `agentic-backlog-worker/scripts/statusline.sh`. That path is now a symlink to this skill, so an existing setting keeps working, and the install command above re-points it.
+**Moving from the worker's copy:** the script used to live in `agentic-backlog-worker/scripts/statusline.sh`. That path is now a symlink to this skill, so an existing setting keeps working, and the install command above re-points it. If you're also removing the worker, install this skill first: once the old path is gone, the installer can't tell the setting was its own, and leaves it naming a missing file.

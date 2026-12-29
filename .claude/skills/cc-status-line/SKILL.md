@@ -24,7 +24,7 @@ On a meter, the tick (`┃`, or `╋` where use has reached it) is how much of t
 
 ## Usage
 
-Claude Code sends usage only after a session's first reply, and only on a claude.ai subscription or behind a gateway with a spend limit. With an API key or Bedrock there is none, so `5h` and `7d` disappear after the first reply. Otherwise each window shows the newest reading any session has saved.
+Claude Code sends usage only after a session's first reply, and only on a claude.ai subscription or behind a gateway with a spend limit. With an API key or Bedrock there is none, so `5h` and `7d` disappear after the first reply. Otherwise each window shows the newest reading any session has saved. A subscription session that sits idle past both resets also hides them, until its next reply.
 
 | Used | The row says | Color |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ That links the skill and sets `statusLine` in `~/.claude/settings.json`. A statu
 
 ## When it looks wrong
 
-1. **Blank:** check that `statusLine.command` in `~/.claude/settings.json` names a file that exists, and that `jq` is on the `PATH`. Then run it by hand:
+1. **Blank:** check that `statusLine.command` in `~/.claude/settings.json` names a file that exists, and that `jq` is on the `PATH`. A setting that still names `agentic-backlog-worker/scripts/statusline.sh` breaks if that skill is uninstalled: point it at this one. Then run it by hand:
 
    ```bash
    echo '{"model":{"display_name":"test"}}' | bash "${CLAUDE_SKILL_DIR}/scripts/statusline.sh"
