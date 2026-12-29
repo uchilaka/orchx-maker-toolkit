@@ -15,6 +15,8 @@ flowchart LR
   ABW -. run.json and caps, if present .-> SL
 ```
 
+Without the worker, a window warns at 90%. With it, the row uses the worker's caps. On an account with no rate-limit windows (an API key, Bedrock) they disappear after the first reply, and a gateway's spend limit shows when there is one.
+
 The worker needs the status line, because Claude Code reports usage nowhere else. The status line doesn't need the worker.
 
 ## Usage

@@ -72,9 +72,9 @@ test('meter: use hidden behind the tick still shows, as a cross', () => {
   assert.match(line({ limits: { ...LIMITS, seven_day: w(0, NOW + 156 * HOUR) } }), /7d ┃───────── 0% /);
 });
 
-test('limits: a warning always carries its reason in words', () => {
+test('limits: with the worker here, a warning names its cap in words', () => {
   const said = (used) => {
-    const out = render({ limits: five(used) });
+    const out = render({ limits: five(used), config: '' });
     return [plain(out).match(/([^─━┃╋]+) ↻10:00/)[1].trim(), colors(out)[0]?.[0]];
   };
   assert.deepStrictEqual(said(74), ['74%', '90']);
@@ -82,6 +82,22 @@ test('limits: a warning always carries its reason in words', () => {
   assert.deepStrictEqual(said(82), ['82% over cap', '33']);
   assert.deepStrictEqual(said(95), ['95% almost out', '31']);
   assert.deepStrictEqual(said(100), ['limit hit', '31']);
+});
+
+test('limits: without the worker, warnings start at 90% and never mention a cap', () => {
+  const said = (used) => {
+    const out = render({ limits: five(used) });
+    return [plain(out).match(/([^─━┃╋]+) ↻10:00/)[1].trim(), colors(out)[0]?.[0]];
+  };
+  assert.deepStrictEqual(said(75), ['75%', '90']);
+  assert.deepStrictEqual(said(89.9), ['89%', '90']);
+  assert.deepStrictEqual(said(90), ['90% running low', '33']);
+  assert.deepStrictEqual(said(95), ['95% almost out', '31']);
+  assert.deepStrictEqual(said(100), ['limit hit', '31']);
+});
+
+test('limits: a run file alone also means the worker is here', () => {
+  assert.match(line({ limits: five(82), run: ended([]) }), /82% over cap/);
 });
 
 test('limits: the caps come from the worker config, and a bad one falls back to 75', () => {
@@ -105,7 +121,63 @@ test('limits: an idle session shows the newest shared reading, not its own old o
 
 test('limits: a window that has reset reads as open, one never seen as a dash', () => {
   assert.match(line({ limits: five(90, -60) }), /· 5h open ·/);
-  assert.match(line({ limits: null }), /· 5h – · 7d – ·/);
+  assert.match(line({ limits: null, ctx: null }), /· 5h – · 7d – ·/);
+});
+
+test('limits: a reply with no reading hides the window, since none is coming (API key, Bedrock)', () => {
+  assert.strictEqual(line({ limits: null }), 'Opus 5.6 · ctx 34% · RC on');
+  assert.strictEqual(line({ limits: null, ctx: null, payload: { cost: { total_api_duration_ms: 900 } } }), 'Opus 5.6 · RC on',
+    'context is empty again after /compact, but there was a reply');
+  assert.strictEqual(line({ limits: null, ctx: null, payload: { cost: { total_api_duration_ms: 0 } } }), 'Opus 5.6 · 5h – · 7d – · RC on');
+  assert.doesNotMatch(line({ limits: { five_hour: LIMITS.five_hour } }), /7d/, 'each window on its own');
+  for (const cols of [10, 20, 30]) assert.strictEqual(line({ limits: null, cols, rc: null }).split(' · ')[0], 'Opus 5.6', `${cols}`);
+});
+
+const spend = (used, extra = {}) => ({ spend_limit: { ...w(used, NOW + 48 * HOUR), ...extra } });
+
+test('spend: a gateway spend limit shows with its reset, and in dollars when they are sent', () => {
+  assert.strictEqual(line({ limits: spend(42.7) }), 'Opus 5.6 · ctx 34% · spend 42% ↻Sun · RC on');
+  assert.match(line({ limits: spend(42, { used_usd: 21, limit_usd: 50, period: 'monthly' }) }), / spend 42% of \$50 ↻Sun /);
+  assert.match(line({ limits: spend(42, { limit_usd: 12.5 }) }), / 42% of \$12\.5 /);
+  assert.match(line({ limits: { ...LIMITS, ...spend(42) } }), / 5h .* 7d .* spend 42% /);
+});
+
+test('spend: a reset over 6 days away is a date, not a weekday that could be this week', () => {
+  assert.match(line({ limits: { spend_limit: w(42, NOW + 17 * 24 * HOUR) } }), / ↻Feb 1 /);
+  assert.match(line({ limits: { spend_limit: w(42, NOW + 2 * HOUR) } }), / ↻10:00 /);
+});
+
+test('spend: warns like the other windows, never by the worker caps', () => {
+  const said = (used, opts) => {
+    const out = render({ limits: spend(used, { limit_usd: 50 }), ...opts });
+    return [plain(out).match(/spend (.*?) ↻/)[1], colors(out)[0]];
+  };
+  assert.deepStrictEqual(said(82, { config: 'usage_cap_5h: 50\n' })[0], '82% of $50');
+  assert.deepStrictEqual(said(91), ['91% of $50 running low', ['33', 'spend 91% of $50 running low']]);
+  assert.deepStrictEqual(said(96)[0], '96% of $50 almost out');
+  assert.deepStrictEqual(said(130), ['limit hit', ['31', 'spend limit hit']]);
+});
+
+test('spend: a reset, malformed or hostile limit shows nothing and keeps the line', () => {
+  for (const bad of [w(42, NOW - 1), w('42', NOW + HOUR), w(42, null), {}, [], 7, 'x', null]) {
+    assert.strictEqual(line({ limits: { spend_limit: bad } }), 'Opus 5.6 · ctx 34% · RC on', JSON.stringify(bad));
+  }
+  assert.match(line({ limits: spend(42, { limit_usd: '\u001b[31m' }) }), / spend 42% ↻Sun /);
+});
+
+test('standalone: an empty HOME, no worker and no ABW settings', () => {
+  const HOME = tmpRoot('status-line-bare-');
+  const env = { PATH: process.env.PATH, HOME, TZ: 'UTC' };
+  const bare = (input) => {
+    const r = spawnSync('/bin/bash', [SCRIPT], { input: JSON.stringify({ model: { display_name: 'Opus 5.6' }, ...input }), encoding: 'utf8', env });
+    assert.deepStrictEqual([r.status, r.stderr], [0, '']);
+    return plain(r.stdout.trim());
+  };
+  assert.strictEqual(bare({}), 'Opus 5.6 · 5h – · 7d –');
+  assert.strictEqual(bare({ context_window: { used_percentage: 12 } }), 'Opus 5.6 · ctx 12%');
+  // The real clock here, so the window is built from it.
+  const rate_limits = { five_hour: w(82, Math.floor(Date.now() / 1000) + 3 * HOUR) };
+  assert.match(bare({ context_window: { used_percentage: 12 }, rate_limits }), /^Opus 5\.6 · ctx 12% · 5h [━─┃╋]+ 82% ↻\d\d:\d\d$/);
 });
 
 test('context: warns from 80%, and says nothing before the first reply', () => {
@@ -170,7 +242,7 @@ test('worker: a run file larger than one argument may be still renders', () => {
 test('fit: never wider than COLUMNS - 4, at any width from 30 columns', () => {
   const runs = [undefined, active([ticket('LAR-412', 'running'), ticket('LAR-1', 'pr'), ticket('LAR-2', 'handoff')])];
   for (const run of runs) {
-    for (const limits of [LIMITS, five(82), { five_hour: w(97, NOW + HOUR), seven_day: w(88, NOW + HOUR) }]) {
+    for (const limits of [LIMITS, five(82), { ...LIMITS, ...spend(91, { limit_usd: 50 }) }, { five_hour: w(97, NOW + HOUR), seven_day: w(88, NOW + HOUR) }]) {
       for (const cols of [30, 36, 40, 50, 60, 70, 80, 90, 100, 140]) {
         const out = line({ run, limits, cols, ctx: 85 });
         assert.ok([...out].length <= cols - 4, `${cols}: ${[...out].length} ${out}`);
@@ -191,7 +263,7 @@ test('fit: meters go first, then the quietest facts', () => {
 
 test('fit: a window over its cap keeps its place when space runs out', () => {
   const limits = { ...LIMITS, seven_day: w(88, NOW + 96 * HOUR) };
-  assert.strictEqual(line({ limits, cols: 46 }), '5h 19% ↻10:00 · 7d 88% over cap ↻Tue');
+  assert.strictEqual(line({ limits, cols: 46, config: '' }), '5h 19% ↻10:00 · 7d 88% over cap ↻Tue');
 });
 
 test('fit: with no COLUMNS, or a bad one, nothing is dropped', () => {

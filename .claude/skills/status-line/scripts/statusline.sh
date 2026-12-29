@@ -1,8 +1,9 @@
 #!/bin/bash
-# Status line for Claude Code. Shows how the backlog worker is doing, the model, context
-# and rate-limit usage, and whether Remote Control is on for this session, and snapshots rate_limits to a state file so
-# /agentic-backlog-worker can read usage without an API of its own (Claude Code
-# only exposes it here).
+# Status line for Claude Code. Shows the model, context and rate-limit usage, whether
+# Remote Control is on for this session, and how the backlog worker is doing if there is
+# one. It needs nothing else installed. It also snapshots rate_limits to a state file so
+# /agentic-backlog-worker can read usage without an API of its own (Claude Code only
+# exposes it here).
 IFS= read -rd '' input || true   # all of stdin, without forking cat
 state="$HOME/.claude/state/statusline/rate-limits.json"
 
@@ -35,17 +36,25 @@ fi
 # readings can be days old), the worker's run, and the caps the worker stops at. Each is
 # optional, and a missing or corrupt one only costs its segment.
 cfg= snap= run=
+run_file=${ABW_STATE_DIR:-$HOME/.claude/state/agentic-backlog-worker}/run.json
+cfg_file=${ABW_CONFIG:-$HOME/.config/agentic-backlog-worker/config.yml}
 { snap=$(<"$state"); } 2>/dev/null
-{ run=$(<"${ABW_STATE_DIR:-$HOME/.claude/state/agentic-backlog-worker}/run.json"); } 2>/dev/null
-{ cfg=$(<"${ABW_CONFIG:-$HOME/.config/agentic-backlog-worker/config.yml}"); } 2>/dev/null
+{ run=$(<"$run_file"); } 2>/dev/null
+{ cfg=$(<"$cfg_file"); } 2>/dev/null
+# "Over cap" only means something where the worker has run or been configured. Anywhere else
+# nothing stops at 75%, so the warning waits until the window is really running low.
+if [ -e "$run_file" ] || [ -e "$cfg_file" ]; then worker=true; else worker=false; fi
 cap_of() {  # $1 key; prints its value, or the worker's default for anything but a plain 1-100
   local re="(^|"$'\n'")[[:space:]]*$1[[:space:]]*:[[:space:]]*([0-9]{1,3})[[:space:]]*(#[^"$'\n'"]*)?("$'\r'"?"$'\n'"|"$'\r'"?\$)"
   if [[ $cfg =~ $re ]] && [ "$((10#${BASH_REMATCH[2]}))" -ge 1 ] && [ "$((10#${BASH_REMATCH[2]}))" -le 100 ]; then
     REPLY=$((10#${BASH_REMATCH[2]}))
   else REPLY=75; fi
 }
-cap_of usage_cap_5h; cap5=$REPLY
-cap_of usage_cap_7d; cap7=$REPLY
+cap5=90 cap7=90
+if $worker; then
+  cap_of usage_cap_5h; cap5=$REPLY
+  cap_of usage_cap_7d; cap7=$REPLY
+fi
 # Digits only, like ABW_LOCK_WAIT_S below. Claude Code sets COLUMNS; without it nothing is dropped.
 case $COLUMNS in ''|*[!0-9]*) cols=0;; *) cols=$COLUMNS;; esac
 case $ABW_NOW in ''|*[!0-9]*) clock=0;; *) clock=$ABW_NOW;; esac
@@ -60,7 +69,8 @@ case $ABW_NOW in ''|*[!0-9]*) clock=0;; *) clock=$ABW_NOW;; esac
 # The four inputs go over stdin, split on RS (never valid inside JSON): run.json can outgrow
 # the limit on one argument.
 printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
-  --argjson cap5 "$cap5" --argjson cap7 "$cap7" --argjson cols "$cols" --argjson clock "$clock" '
+  --argjson cap5 "$cap5" --argjson cap7 "$cap7" --argjson cols "$cols" --argjson clock "$clock" \
+  --argjson worker "$worker" '
   def obj: if type == "object" then . else {} end;
   def parse: try fromjson catch null;
   def num: type == "number";
@@ -84,12 +94,20 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
   | newest($new.five_hour | win; $old.five_hour | win) as $h5
   | newest($new.seven_day | win; $old.seven_day | win) as $d7
 
-  | def limit($name; $w; $cap; $meter):
-      if $w == null then [["\($name) –", null]]
+  | ($p.context_window | obj | .used_percentage) as $ctx
+  # Context is empty before the first reply and again after /compact, so the API time counts too.
+  | (($ctx | num) or (($p.cost | obj | .total_api_duration_ms) as $ms | ($ms | num) and $ms > 0)) as $replied
+
+  | def tone($u; $at): if $u >= 95 then bad elif $u >= $at then warn else null end;
+    def limit($name; $w; $cap; $meter):
+      # Usage comes with a reply. Still none after one means this account has no such window
+      # (an API key, Bedrock), so a dash would sit there forever.
+      if $w == null then (if $replied then null else [["\($name) –", null]] end)
       elif $w.resets_at <= $now then [["\($name) open", null]]
       else ($w.used_percentage) as $u | ($u | floor) as $pct
-        | (if $u >= 95 then bad elif $u >= $cap then warn else null end) as $tone
+        | tone($u; $cap) as $tone
         | (if $u >= 100 then "limit hit" elif $u >= 95 then "\($pct)% almost out"
+           elif $u >= $cap and ($worker | not) then "\($pct)% running low"
            elif $pct == $cap then "\($pct)% at cap" elif $u >= $cap then "\($pct)% over cap"
            else "\($pct)%" end) as $says
         # Any use at all fills one cell, and only a full window fills all ten.
@@ -106,6 +124,19 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
           + [[$says, $tone],
              [" ↻" + ($w.resets_at | strflocaltime(if $name == "5h" or . - $now < 86400 then "%H:%M" else "%a" end)), null]]
       end;
+
+    # Set by a Claude apps gateway, which may send no 5h or 7d window at all. The dollar fields
+    # are optional. Per session: it is not in the shared snapshot.
+    def spend:
+      ($new.spend_limit | win) as $l
+      | if $l == null or $l.resets_at <= $now then null
+        else $l.used_percentage as $u
+          | ($new.spend_limit.limit_usd | if num then " of $\(. * 100 | round / 100)" else "" end) as $of
+          | ($l.resets_at - $now) as $left
+          | [["spend " + (if $u >= 100 then "limit hit" else "\($u | floor)%\($of)"
+                + (if $u >= 95 then " almost out" elif $u >= 90 then " running low" else "" end) end), tone($u; 90)],
+             [" ↻" + ($l.resets_at | strflocaltime(if $left < 86400 then "%H:%M" elif $left < 518400 then "%a" else "%b %-d" end)), null]]
+        end;
 
     # The run lives in one session, so every session says how it is going.
     def worker:
@@ -136,8 +167,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
             else null end
         end;
 
-    ($p.context_window | obj | .used_percentage) as $ctx
-  | (try worker catch null) as $w
+    (try worker catch null) as $w
   | {
       model: [["\($p.model.display_name)", null]],
       ctx: (if ($ctx | num | not) then null
@@ -145,6 +175,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
             else [["ctx \($ctx | floor)%", null]] end),
       h5: limit("5h"; $h5; $cap5; false), h5m: limit("5h"; $h5; $cap5; true),
       d7: limit("7d"; $d7; $cap7; false), d7m: limit("7d"; $d7; $cap7; true),
+      spend: spend,
       rc: (if ($s | type) != "object" or $p.session_id == null or $s.sessionId != $p.session_id then null
            elif ($s.bridgeSessionId | type) == "string" then [["RC on", good]]
            else [["RC off", null]] end),
@@ -152,10 +183,10 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
     } as $seg
   | (if $cols > 0 then ([$cols - 4, 1] | max) else 100000 end) as $room
   # The worker says its first fact alone when the rest would push the 5h reading out.
-  | (if $w != null and ($seg.abw | width) + 3 + ($seg.h5 | width) > $room
+  | (if $w != null and ($seg.abw | width) + 3 + ($seg.h5 // [] | width) > $room
      then $seg + {abw: [["abw " + $w.say[0], $w.tone]]} else $seg end) as $seg
   # Most important first. A window over its cap, or a nearly full context, moves up.
-  | (["abw", "h5"]
+  | (["abw", "h5", "spend"]
      + (if $d7 != null and $d7.resets_at > $now and $d7.used_percentage >= $cap7 then ["d7"] else [] end)
      + (if ($ctx | num) and $ctx >= 80 then ["ctx"] else [] end)
      + ["model", "ctx", "rc", "d7"]) as $rank
@@ -163,12 +194,12 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
       if $seg[$k] == null or (.keep | index($k)) != null then .
       elif .used + 3 + ($seg[$k] | width) <= $room then .used += 3 + ($seg[$k] | width) | .keep += [$k]
       else . end)
-  | (if .keep == [] then .keep = ["h5"] else . end) as $fit
+  | (if .keep == [] then .keep = [if $seg.h5 != null then "h5" else "model" end] else . end) as $fit
   # The meters take only space nothing else wants, 5h first.
   | (reduce ("h5", "d7") as $k ($fit; ($seg[$k + "m"] // [] | width) as $m | ($seg[$k] // [] | width) as $plain
       | if (.keep | index($k)) != null and .used - $plain + $m <= $room
         then .used += $m - $plain | .meters += [$k] else . end)) as $fit
-  | [("abw", "model", "ctx", "h5", "d7", "rc") as $k | select($fit.keep | index($k) != null)
+  | [("abw", "model", "ctx", "h5", "d7", "spend", "rc") as $k | select($fit.keep | index($k) != null)
      | $seg[if ($fit.meters // [] | index($k)) != null then $k + "m" else $k end] | paint]
   | join(" · ")'
 
@@ -199,9 +230,10 @@ merge() {
 }
 
 snapshot() {
-  # Only a payload that carries rate_limits is snapshotted. Checked here, inside
-  # the detached job, so the render path pays for one jq only.
-  jq -e '.rate_limits' >/dev/null 2>&1 <<<"$input" || return 0
+  # Only a payload that carries a 5h or 7d window is snapshotted: the worker reads a fresh
+  # snapshot with neither as "not capped". Checked here, inside the detached job, so the
+  # render path pays for one jq only.
+  jq -e '.rate_limits | .five_hour // .seven_day' >/dev/null 2>&1 <<<"$input" || return 0
   [ -d "${state%/*}" ] || mkdir -p "${state%/*}"
   lock="$state.lock"
   # Read-merge-write is not atomic, so serialize with an mkdir lock (atomic,

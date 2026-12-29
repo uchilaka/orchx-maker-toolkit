@@ -58,6 +58,16 @@ test('no rate_limits: prints placeholder line and writes no file', () => {
   assert.ok(!existsSync(stateFile(home)));
 });
 
+// A fresh snapshot with no window in it reads as "not capped" to the worker, so a gateway
+// session that only has a spend limit must not write one.
+test('a spend limit alone writes no snapshot, and never lands in one', () => {
+  const home = tmpHome();
+  run(home, { spend_limit: w(42, 900) });
+  assert.ok(!existsSync(stateFile(home)));
+  run(home, { five_hour: w(28, 100), spend_limit: w(42, 900) });
+  assert.deepStrictEqual(saved(home), { five_hour: w(28, 100) });
+});
+
 test('20 parallel writers: valid JSON, max reading wins, no temp files left', async () => {
   const home = tmpHome();
   const readings = Array.from({ length: 20 }, (_, i) => 10 + i * 3);

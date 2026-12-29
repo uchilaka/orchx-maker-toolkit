@@ -16,14 +16,23 @@ abw LAR-412, 2 PRs · Opus 5.6 · ctx 34% · 5h ━━────┃─── 1
 | `abw …` | How the backlog worker's run is going | There is a run with news |
 | `Opus 5.6` | The model | Always |
 | `ctx 34%` | Context used; warns from 80% | After the first reply |
-| `5h`, `7d` | Rate-limit window used, and when it resets (`↻`) | See Usage below |
+| `5h`, `7d` | Rate-limit window used, and when it resets (`↻`) | Before the first reply (as `–`), then only if the account has that window |
+| `spend 42% of $50` | A Claude apps gateway's spend limit | The gateway sets one |
 | `RC on` | Remote Control for this session | The session's state is known |
 
 On a meter, the tick (`┃`, or `╋` where use has reached it) is how much of the window has passed. Rules beyond the tick mean the window is going faster than it runs out. Color appears only when something may need action, and the words beside it say what. Segments drop out, least important first, to fit the terminal.
 
 ## Usage
 
-Claude Code sends usage only after a session's first reply. Each window shows the newest reading any session has saved.
+Claude Code sends usage only after a session's first reply, and only on a claude.ai subscription or behind a gateway with a spend limit. With an API key or Bedrock there is none, so `5h` and `7d` disappear after the first reply. Otherwise each window shows the newest reading any session has saved.
+
+| Used | The row says | Color |
+| --- | --- | --- |
+| 90% | `running low` | Yellow |
+| 95% | `almost out` | Red |
+| 100% | `limit hit` | Red |
+
+Where `/agentic-backlog-worker` has a config or a run on this machine, `5h` and `7d` turn yellow at the worker's own caps instead (75% unless its config says otherwise) and say `at cap` or `over cap`, because that's where the worker stops.
 
 ## Requirements
 
@@ -48,7 +57,7 @@ That links the skill and sets `statusLine` in `~/.claude/settings.json`. A statu
    ```
 
 2. **Old numbers:** the row refreshes every 60 seconds, but usage only changes when a session gets a reply.
-3. **`/agentic-backlog-worker` won't start:** it needs the snapshot below. Check that the file exists and that `captured_at` is recent.
+3. **`/agentic-backlog-worker` won't start:** it needs the snapshot below, which is written only when Claude Code sends a 5h or 7d window. Check that the file exists and that `captured_at` is recent.
 
 ## The snapshot other tools read
 
