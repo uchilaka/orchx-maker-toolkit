@@ -343,6 +343,31 @@ test('creates a secret gist, then edits the same one', async () => {
   assert.match(gist, /More\./);
 });
 
+const stateFile = () => path.join(home, '.claude/state/playbook/published.json');
+
+test('a record missing a required field is refused with a repair hint', async () => {
+  configure(NOTION);
+  await publish(good(), 'lab', '--commit');
+  const records = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+  for (const r of Object.values(records)) delete r.at;
+  fs.writeFileSync(stateFile(), JSON.stringify(records));
+  const { status, out } = await publish(good(), 'lab', '--commit');
+  assert.equal(status, 2);
+  assert.match(out, /needs at; fix or remove it first/);
+});
+
+test('a record without a hash stops publish, and --overwrite gets past it', async () => {
+  configure(NOTION);
+  await publish(good(), 'lab', '--commit');
+  const records = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+  for (const r of Object.values(records)) delete r.hash;
+  fs.writeFileSync(stateFile(), JSON.stringify(records));
+  const { status, out } = await publish(good(), 'lab', '--commit');
+  assert.equal(status, 3);
+  assert.match(out, /can't be proved unedited/);
+  assert.equal((await publish(good(), 'lab', '--commit', '--overwrite')).status, 0);
+});
+
 test('stops when someone edited the published copy', async () => {
   configure(NOTION);
   await publish(good(), 'lab', '--commit');

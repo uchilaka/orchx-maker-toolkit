@@ -109,11 +109,20 @@ const recordFile = (env) => path.join(env.HOME, '.claude', 'state', 'playbook', 
 const loadRecords = (env) => {
   const file = recordFile(env);
   if (!fs.existsSync(file)) return {};
+  let records;
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    records = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
     throw new PlaybookError(`${file} isn't valid JSON. Without it, publishing could make a second copy, so fix or remove it first`);
   }
+  // SKILL.md tells people to edit this file when a page is deleted, so a half-record
+  // is a documented outcome: crash-proof it with a hint, don't wedge publish on a
+  // misleading "was edited" or raw TypeError.
+  for (const [key, r] of Object.entries(records)) {
+    const missing = ['id', 'url', 'at'].filter((field) => !r?.[field]);
+    if (missing.length) throw new PlaybookError(`${file}: the record "${key}" needs ${missing.join(', ')}; fix or remove it first`);
+  }
+  return records;
 };
 function saveRecord(env, key, record) {
   const file = recordFile(env);
@@ -141,9 +150,14 @@ export async function publish(file, dest, { commit, overwrite, env, print, text 
     print('A file with that name is already there, and this skill did not write it. Nothing published.');
     return 3;
   }
-  if (last && !overwrite && hash(await dest.read(last)) !== last.hash) {
-    print('The published copy was edited since then. Nothing published. Bring those edits into the draft, or pass --overwrite to replace them.');
-    return 3;
+  if (last && !overwrite) {
+    const now = hash(await dest.read(last));
+    if (last.hash === undefined || now !== last.hash) {
+      print(last.hash === undefined
+        ? 'No hash was recorded for that copy, so it can\'t be proved unedited. Pass --overwrite to replace it, or remove the record to start fresh.'
+        : 'The published copy was edited since then. Nothing published. Bring those edits into the draft, or pass --overwrite to replace them.');
+      return 3;
+    }
   }
   if (!commit) {
     print('Preview only. Pass --commit to publish.');
