@@ -166,7 +166,7 @@ test('spend: a reset, malformed or hostile limit shows nothing and keeps the lin
 });
 
 test('standalone: an empty HOME, no worker and no ABW settings', () => {
-  const HOME = tmpRoot('status-line-bare-');
+  const HOME = tmpRoot('cc-status-line-bare-');
   const env = { PATH: process.env.PATH, HOME, TZ: 'UTC' };
   const bare = (input) => {
     const r = spawnSync('/bin/bash', [SCRIPT], { input: JSON.stringify({ model: { display_name: 'Opus 5.6' }, ...input }), encoding: 'utf8', env });

@@ -498,18 +498,18 @@ test('statusLine: an aliased path is re-pointed to a quoted fragment, and a quot
   }
 });
 
-// The status line moved from agentic-backlog-worker to status-line, leaving a symlink. Run on
+// The status line moved from agentic-backlog-worker to cc-status-line, leaving a symlink. Run on
 // this checkout's real skills: a setting that names the old path must keep resolving, and
-// installing status-line must take it over instead of reporting it as someone else's.
-test('statusLine: installing status-line re-points a setting that names the old worker path', () => {
+// installing cc-status-line must take it over instead of reporting it as someone else's.
+test('statusLine: installing cc-status-line re-points a setting that names the old worker path', () => {
   source = path.join(__dirname, '..');
   const old = path.join(skills, 'agentic-backlog-worker', 'scripts', 'statusline.sh');
-  const now = path.join(skills, 'status-line', 'scripts', 'statusline.sh');
+  const now = path.join(skills, 'cc-status-line', 'scripts', 'statusline.sh');
   assert.strictEqual(run('install', '--no-hooks', 'agentic-backlog-worker').status, 0);
-  assert.strictEqual(fs.realpathSync(old), fs.realpathSync(path.join(srcOf('status-line'), 'scripts', 'statusline.sh')));
+  assert.strictEqual(fs.realpathSync(old), fs.realpathSync(path.join(srcOf('cc-status-line'), 'scripts', 'statusline.sh')));
   writeSettings({ statusLine: { type: 'command', command: `"${old}"`, refreshInterval: 60, padding: 1 } });
 
-  const r = run('install', '--with-hooks', 'status-line');
+  const r = run('install', '--with-hooks', 'cc-status-line');
   assert.strictEqual(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stdout, /kept yours/);
   assert.deepStrictEqual(readSettings().statusLine, { type: 'command', command: `"${now}"`, refreshInterval: 60, padding: 1 });

@@ -1,9 +1,9 @@
 ---
-name: status-line
-description: Install, explain or troubleshoot this toolkit's Claude Code status line, which shows the model, context use, rate-limit windows, Remote Control and any backlog worker run, and saves the usage snapshot /agentic-backlog-worker reads. Use when the user says "/status-line", "install the status line", "what does my status line mean", "why is my status line blank", or "the usage meter looks wrong". Not for designing a different status line (that's the built-in /statusline).
+name: cc-status-line
+description: Install, explain or troubleshoot this toolkit's Claude Code status line, which shows the model, context use, rate-limit windows, Remote Control and any backlog worker run, and saves the usage snapshot /agentic-backlog-worker reads. Use when the user says "/cc-status-line", "install the status line", "what does my status line mean", "why is my status line blank", or "the usage meter looks wrong". Not for designing a different status line (that's the built-in /statusline).
 ---
 
-# /status-line: what this session is using, in one row
+# /cc-status-line: what this session is using, in one row
 
 `scripts/statusline.sh` is the whole feature. Claude Code runs it with the session's JSON on stdin and shows what it prints. It works alone; nothing else in this toolkit has to be installed.
 
@@ -43,10 +43,10 @@ Where `/agentic-backlog-worker` has a config or a run on this machine, `5h` and 
 Run from the toolkit's checkout:
 
 ```bash
-mise run install:claude-global -- --with-hooks status-line
+mise run install:claude-global -- --with-hooks cc-status-line
 ```
 
-That links the skill and sets `statusLine` in `~/.claude/settings.json`. A status line of the user's own is kept, and the installer says so. To replace it, ask first, then point `statusLine.command` at `~/.claude/skills/status-line/scripts/statusline.sh`.
+That links the skill and sets `statusLine` in `~/.claude/settings.json`. A status line of the user's own is kept, and the installer says so. To replace it, ask first, then point `statusLine.command` at `~/.claude/skills/cc-status-line/scripts/statusline.sh`.
 
 ## When it looks wrong
 

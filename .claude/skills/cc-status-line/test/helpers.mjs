@@ -1,5 +1,5 @@
-// Shared fixtures for the status-line tests. Run everything with:
-//   node --test '.claude/skills/status-line/test/*.test.mjs'   (from the repo root)
+// Shared fixtures for the cc-status-line tests. Run everything with:
+//   node --test '.claude/skills/cc-status-line/test/*.test.mjs'   (from the repo root)
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

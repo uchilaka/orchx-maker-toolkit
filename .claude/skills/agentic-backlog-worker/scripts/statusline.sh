@@ -1,1 +1,1 @@
-../../status-line/scripts/statusline.sh
+../../cc-status-line/scripts/statusline.sh

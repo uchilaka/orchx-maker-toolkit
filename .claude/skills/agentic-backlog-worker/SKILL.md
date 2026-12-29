@@ -38,10 +38,10 @@ and expand it yourself in Write tool paths.
 
 - `gh` (authenticated), `jq`, and `node` 22 or newer.
 - The Linear MCP (`mcp__linear__*`), authenticated through `/mcp`.
-- The `status-line` skill, set as the status line, on a Claude subscription. It writes the
+- The `cc-status-line` skill, set as the status line, on a Claude subscription. It writes the
   rate-limit snapshot that the CLI and the ticket agent's usage guard read. Without it, every
   check fails closed and nothing starts, with `no usage reading` as the reason. Install it from
-  the toolkit's checkout: `mise run install:claude-global -- --with-hooks status-line`.
+  the toolkit's checkout: `mise run install:claude-global -- --with-hooks cc-status-line`.
 
 ## Steps
 

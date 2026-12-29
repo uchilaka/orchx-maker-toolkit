@@ -23,7 +23,7 @@ test('a missing file is state missing and capped', () => {
   assert.strictEqual(u.fiveHour, null);
   const s = capStatus(u, cfg);
   assert.strictEqual(s.capped, true);
-  assert.match(s.reason, /no usage reading.*status-line/);
+  assert.match(s.reason, /no usage reading.*cc-status-line/);
 });
 
 test('invalid JSON is missing, never a throw', () => {
