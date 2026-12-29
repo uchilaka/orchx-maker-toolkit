@@ -7,7 +7,10 @@ import { BUILTIN_LABELS } from './document.mjs';
 
 export class PlaybookError extends Error {}
 
-const TYPES = ['gist', 'notion', 'folder', 'manual'];
+// The keys each destination type needs. Object.keys doubles as the list of known
+// types, so adding a destination is one edit site, not two.
+const REQUIRED = { notion: ['parent', 'token_env'], folder: ['path'], manual: ['url'], gist: [] };
+const TYPES = Object.keys(REQUIRED);
 
 const defaults = () => ({
   // {repo} is the current checkout, {project} its main repo's folder name.
@@ -96,8 +99,7 @@ export function loadConfig(env) {
     if (!TYPES.includes(d?.type)) {
       throw new PlaybookError(`${file}: destination "${name}" needs a type: ${TYPES.join(', ')}`);
     }
-    const missing = { notion: ['parent', 'token_env'], folder: ['path'], manual: ['url'], gist: [] }[d.type]
-      .filter((key) => !d[key]);
+    const missing = REQUIRED[d.type].filter((key) => !d[key]);
     if (missing.length) throw new PlaybookError(`${file}: destination "${name}" needs ${missing.join(' and ')}`);
     // 'no' and 'false' are strings here, and a truthy string would quietly publish a secret gist.
     if (d.type === 'gist' && 'public' in d && typeof d.public !== 'boolean') {
