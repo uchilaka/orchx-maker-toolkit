@@ -19,7 +19,7 @@ const run = (home, rate_limits, sync = true) =>
     input: payload(rate_limits),
     encoding: 'utf8',
     env: {
-      ...process.env, HOME: home, ABW_LOCK_WAIT_S: '1',
+      ...process.env, HOME: home, COLUMNS: '', ABW_LOCK_WAIT_S: '1',
       ...(sync ? { ABW_STATUSLINE_FOREGROUND: '1' } : {}),
     },
   });
@@ -73,7 +73,9 @@ test('20 parallel writers: valid JSON, max reading wins, no temp files left', as
   const readings = Array.from({ length: 20 }, (_, i) => 10 + i * 3);
   // A writer gives up after ~3s by design, and on a busy CI runner that can be the one
   // with the max. This test is about the merge, so let every writer get its turn.
-  const env = { ...process.env, HOME: home, ABW_LOCK_WAIT_S: '9' };
+  // In the foreground each writer has finished when it exits. Detached, one could still be
+  // queued for the lock after the others looked done, and leave it there for the last assertion.
+  const env = { ...process.env, HOME: home, ABW_LOCK_WAIT_S: '9', ABW_STATUSLINE_FOREGROUND: '1' };
   await Promise.all(readings.map((p) => new Promise((resolve, reject) => {
     const c = spawn('bash', [SCRIPT], { env, stdio: ['pipe', 'ignore', 'ignore'] });
     c.on('error', reject);
@@ -228,7 +230,7 @@ const runRc = (sessionFile, session_id = SID, others = {}) => {
   const r = spawnSync('bash', [SCRIPT], {
     input: JSON.stringify({ model: { display_name: 'O' }, session_id }),
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, ABW_STATUSLINE_FOREGROUND: '1' },
+    env: { ...process.env, HOME: home, COLUMNS: '', ABW_STATUSLINE_FOREGROUND: '1' },
   });
   assert.strictEqual(r.status, 0, r.stderr);
   return r.stdout.trim();

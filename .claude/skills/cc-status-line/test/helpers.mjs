@@ -28,6 +28,7 @@ export function lineEnv(root) {
     ABW_STATE_DIR: path.join(root, 'state'),
     ABW_CONFIG: path.join(root, 'config.yml'),
     ABW_NOW: String(NOW),
+    LC_ALL: 'C',   // day and month names in the row follow the locale
   };
   mkdirSync(env.HOME, { recursive: true });
   return env;
