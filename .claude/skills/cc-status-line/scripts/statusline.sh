@@ -44,7 +44,7 @@ cfg_file=${ABW_CONFIG:-$HOME/.config/agentic-backlog-worker/config.yml}
 [ -f "$cfg_file" ] && { cfg=$(<"$cfg_file"); } 2>/dev/null
 # "Over cap" only means something where the worker has run or been configured. Anywhere else
 # nothing stops at 75%, so the warning waits until the window is really running low.
-if [ -e "$run_file" ] || [ -e "$cfg_file" ]; then worker=true; else worker=false; fi
+if [ -e "$run_file" ] || [ -e "$cfg_file" ]; then has_worker=true; else has_worker=false; fi
 cap_of() {  # $1 key; sets REPLY to its value, or to the worker's default for anything but 1-100
   local re="(^|"$'\n'")[[:space:]]*$1[[:space:]]*:[[:space:]]*0*([0-9]{1,3})(\.[0-9]+)?[[:space:]]*(#[^"$'\n'"]*)?("$'\r'"?"$'\n'"|"$'\r'"?\$)"
   REPLY=75
@@ -54,7 +54,7 @@ cap_of() {  # $1 key; sets REPLY to its value, or to the worker's default for an
   elif [ "$whole" -eq 100 ] && [[ $part =~ ^(\.0+)?$ ]]; then REPLY=100; fi
 }
 cap5=90 cap7=90
-if $worker; then
+if $has_worker; then
   cap_of usage_cap_5h; cap5=$REPLY
   cap_of usage_cap_7d; cap7=$REPLY
 fi
@@ -73,7 +73,7 @@ case $ABW_NOW in ''|*[!0-9]*) clock=0;; *) clock=$ABW_NOW;; esac
 # the limit on one argument.
 printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
   --argjson cap5 "$cap5" --argjson cap7 "$cap7" --argjson cols "$cols" --argjson clock "$clock" \
-  --argjson worker "$worker" '
+  --argjson has_worker "$has_worker" '
   def obj: if type == "object" then . else {} end;
   def parse: try fromjson catch null;
   def num: type == "number";
@@ -116,7 +116,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
       else ($w.used_percentage) as $u | ($u | floor) as $pct
         | tone($u; $cap) as $tone
         | (if $u >= 100 then "limit hit" elif $u >= 95 then "\($pct)% almost out"
-           elif $u >= $cap and ($worker | not) then "\($pct)% running low"
+           elif $u >= $cap and ($has_worker | not) then "\($pct)% running low"
            elif $pct == ($cap | floor) and $u >= $cap then "\($pct)% at cap" elif $u >= $cap then "\($pct)% over cap"
            else "\($pct)%" end) as $says
         # Any use at all fills one cell, and only a full window fills all ten.
@@ -148,7 +148,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
         end;
 
     # The run lives in one session, so every session says how it is going.
-    def worker:
+    def run_news:
       ($run.tickets | if type == "array" then map(obj) else [] end) as $t
       | def n($st): $t | map(select(.status == $st and .acknowledged != true)) | length;
         def prs: n("pr") | if . == 0 then [] elif . == 1 then ["1 PR"] else ["\(.) PRs"] end;
@@ -169,14 +169,14 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
         else
           # The PRs are the ones this run opened, merged since or not, so they are news for 12
           # hours and then stop being shown. Hand-offs stay until they are answered or closed out.
-          (if ($run.stoppedAt | num) and $now - $run.stoppedAt < 43200 then prs else [] end) as $new
-          | if $asks > 0 then {say: ($you + $new), tone: warn}
-            elif $capped > 0 then {say: (["\($capped) to resume"] + $new), tone: warn}
-            elif $new != [] then {say: (["done"] + $new), tone: null}
+          (if ($run.stoppedAt | num) and $now - $run.stoppedAt < 43200 then prs else [] end) as $recent_prs
+          | if $asks > 0 then {say: ($you + $recent_prs), tone: warn}
+            elif $capped > 0 then {say: (["\($capped) to resume"] + $recent_prs), tone: warn}
+            elif $recent_prs != [] then {say: (["done"] + $recent_prs), tone: null}
             else null end
         end;
 
-    (try worker catch null) as $w
+    (try run_news catch null) as $news
   | {
       model: [["\($p.model.display_name)", null]],
       ctx: (if ($ctx | num | not) then null
@@ -188,12 +188,12 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
       rc: (if ($s | type) != "object" or $p.session_id == null or $s.sessionId != $p.session_id then null
            elif ($s.bridgeSessionId | type) == "string" then [["RC on", good]]
            else [["RC off", null]] end),
-      abw: (if $w == null then null else [["abw " + ($w.say | join(", ")), $w.tone]] end)
+      abw: (if $news == null then null else [["abw " + ($news.say | join(", ")), $news.tone]] end)
     } as $seg
   | (if $cols > 0 then ([$cols - 4, 1] | max) else 100000 end) as $room
   # The worker says its first fact alone when the rest would push the 5h reading out.
-  | (if $w != null and ($seg.abw | width) + 3 + ($seg.h5 // [] | width) > $room
-     then $seg + {abw: [["abw " + $w.say[0], $w.tone]]} else $seg end) as $seg
+  | (if $news != null and ($seg.abw | width) + 3 + ($seg.h5 // [] | width) > $room
+     then $seg + {abw: [["abw " + $news.say[0], $news.tone]]} else $seg end) as $seg
   # Most important first. A window over its cap, or a nearly full context, moves up.
   | (["abw", "h5", "spend"]
      + (if $d7 != null and $d7.resets_at > $now and $d7.used_percentage >= $cap7 then ["d7"] else [] end)
