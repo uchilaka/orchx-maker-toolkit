@@ -95,6 +95,10 @@ export function loadConfig(env) {
     }
     config[key] = value;
   }
+  // TODO(LAR-858): sub-fields are checked for truthiness only — `path: 2026` crashes later in
+  // expand(); require strings for path/url/parent/token_env and a plain map for front_matter.
+  // Also print the resolved config file (PLAYBOOK_CONFIG above) on check/publish, so a
+  // redirected trust root is at least visible.
   for (const [name, d] of Object.entries(config.destinations)) {
     if (!TYPES.includes(d?.type)) {
       throw new PlaybookError(`${file}: destination "${name}" needs a type: ${TYPES.join(', ')}`);

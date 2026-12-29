@@ -75,6 +75,9 @@ const KINDS = {
       foreign: (doc) => fs.existsSync(target(doc)),
       read: (last) => fs.readFileSync(last.id, 'utf8'),
       write: (doc, last) => {
+        // TODO(LAR-857): on update, last.id is trusted as-is — a hand-edited or synced
+        // published.json sends writes anywhere the user can write. Re-check that it still
+        // resolves under d.path before writing.
         const file = last?.id ?? target(doc);
         const matter = Object.entries({ title: doc.title, ...d.front_matter }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
         fs.mkdirSync(path.dirname(file), { recursive: true });

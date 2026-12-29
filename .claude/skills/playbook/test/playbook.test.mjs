@@ -1,5 +1,9 @@
 // Run: node --test test/playbook.test.mjs
 // Everything outside the temp folder is faked: no network, no gh, no Notion.
+// TODO(LAR-859): consolidated coverage ticket — retry give-up at 4, gist --filename on edit,
+// folder foreign exit-3, real exportDiagrams sort, export-count mismatch, CLI dead branches,
+// fence-rule parity with check-mermaid-artifact, find's relevance threshold and dedupe,
+// remaining loadConfig arms, the zsh-form negative assertion, and the small explicit gaps.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

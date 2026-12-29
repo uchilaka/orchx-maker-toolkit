@@ -45,6 +45,8 @@ export function toNotion(text) {
     const source = lines.slice(f.start, f.end + 1);
     lines.splice(f.start, source.length, `${MARKER}${n}`, '', '<toggle>', 'Diagram source', '', ...source, '</toggle>');
   });
+  // TODO(LAR-852): this rewrite runs on the joined text, so a fenced sample quoting
+  // <details> as literal text is rewritten in the Notion copy while the file keeps it.
   return lines.join('\n')
     .replace(/<details>\s*<summary>(.*?)<\/summary>/g, '<toggle>\n$1')
     .replaceAll('</details>', '</toggle>');
@@ -69,6 +71,9 @@ async function placeImages(notion, parent, uploads) {
   } while (cursor);
   for (const b of blocks) {
     const text = (b[b.type]?.rich_text ?? []).map((t) => t.plain_text).join('').trim();
+    // TODO(LAR-856): any line that is exactly the marker matches, including one an existing
+    // document already had, and an out-of-range N pairs uploads[n] undefined. Scope markers
+    // to blocks this publish wrote and bound the index.
     const marker = text.match(RegExp(`^${MARKER}(\\d+)$`));
     if (marker) {
       await notion.request('PATCH', `/blocks/${parent}/children`, {
@@ -92,6 +97,8 @@ export async function write(notion, { page, parent, title, text, images }) {
   }
   const properties = { title: { title: [{ text: { content: title } }] } };
   let target = page;
+  // TODO(LAR-853): the title lands before the body is proved safe — a later failure leaves an
+  // existing page title-PATCHed. Revisit once the pagination arms have real-API contact.
   if (target) await notion.request('PATCH', `/pages/${target.id}`, { properties });
   else target = await notion.request('POST', '/pages', { parent: { page_id: parent }, properties });
   const made = { id: target.id, url: target.url };

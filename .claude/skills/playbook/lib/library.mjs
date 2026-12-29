@@ -54,11 +54,14 @@ function candidates({ cwd, env, config }) {
   const files = [expand(config.user_drafts, env), ...config.search.map((d) => expand(d, env))].flatMap(markdownIn);
   const template = expand(config.project_drafts, env);
   if (!template.includes('{repo}') && template.includes('{project}')) {
+    // TODO(LAR-858): split destructures two parts, so a second {project} is dropped from the
+    // scan while draftPath's replaceAll files elsewhere — refuse multi-{project} templates.
     const [before, after] = template.split('{project}');
     for (const e of list(before)) if (isDir(before, e)) files.push(...markdownIn(path.join(before, e.name + after)));
   }
   const skills = [path.join(env.HOME, '.claude', 'skills')];
   if (here) {
+    // TODO(LAR-855): deriving the drafts folder by faking a title; extract draftFolder().
     files.push(...markdownIn(draftPath('x', { cwd, env, config }).replace(/\/[^/]*$/, '')));
     files.push(...markdownIn(path.join(here.repo, 'docs', 'playbooks')));
     files.push(...markdownIn(path.join(here.repo, 'docs')).filter((f) => /playbook|runbook/i.test(path.basename(f))));

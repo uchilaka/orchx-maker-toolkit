@@ -90,7 +90,7 @@ Publishing is optional, and it's outward-facing: **never pass `--commit` without
 
 **Exit 3** means the published copy was edited since the last publish. Read those edits, offer to bring them into the draft, and use `--overwrite` only if the user says to drop them.
 
-**If a token is only set in the login shell**, run the command through `zsh -lic`, passing the file as an argument rather than quoting it into the script — `zsh -lic 'playbook publish "$1" --to blog' _ "$file"` (`_` becomes `$0`, `"$1"` the path). A path containing a `'` can't be interpolated inside `'…'` without breaking the quoting, so never build the string around it. Never print a token or ask for one in chat. If the user has their own publishing command or a rule about who may publish, that wins over this script.
+**If a token is only set in the login shell**, run the command through `zsh -lic`, passing the file as an argument rather than quoting it into the script — `zsh -lic 'playbook publish "$1" --to blog' _ "$file"` (`_` becomes `$0`, `"$1"` the path). A path containing a `'` can't be interpolated inside `'…'` without breaking the quoting, so never build the string around it. Never print a token or ask for one in chat. If the user has their own publishing command or a rule about who may publish, that wins over this script. <!-- TODO(LAR-854): this login-shell fallback is quoting prose an agent must follow; moving it into the CLI (re-exec when the token env is unset) or deferring to the openv skill deletes this paragraph and its guard-test together. -->
 
 After publishing, if the project keeps a short pointer to its published playbooks, add or update it.
 
