@@ -62,7 +62,7 @@ test('meter: the tick follows the time, not the usage, and stays inside the mete
   assert.strictEqual(meter({ limits: five(30, 5 * HOUR) }), '╋━━───────');
   assert.strictEqual(meter({ limits: five(30, 2.5 * HOUR) }), '━━━──┃────');
   assert.strictEqual(meter({ limits: five(30, 60) }), '━━━──────┃');
-  assert.strictEqual(meter({ limits: five(30, 9 * HOUR) }), '╋━━───────', 'a reset beyond the window clamps');
+  assert.strictEqual(meter({ limits: five(30, 5.5 * HOUR) }), '╋━━───────', 'a clock a little behind clamps');
 });
 
 test('meter: use hidden behind the tick still shows, as a cross', () => {
@@ -178,6 +178,15 @@ test('standalone: an empty HOME, no worker and no ABW settings', () => {
   // The real clock here, so the window is built from it.
   const rate_limits = { five_hour: w(82, Math.floor(Date.now() / 1000) + 3 * HOUR) };
   assert.match(bare({ context_window: { used_percentage: 12 }, rate_limits }), /^Opus 5\.6 · ctx 12% · 5h [━─┃╋]+ 82% ↻\d\d:\d\d$/);
+});
+
+test('limits: a reset no real window could have costs its segment, never the line', () => {
+  // jq aborts outright on a date this far off, which used to blank every session's line.
+  for (const resets_at of [NOW * 1000, 1e18, 1e300]) {
+    const bad = { five_hour: w(5, resets_at), seven_day: w(5, resets_at), spend_limit: w(5, resets_at) };
+    assert.strictEqual(line({ limits: bad }), 'Opus 5.6 · ctx 34% · RC on', `${resets_at}`);
+    assert.match(line({ snap: { rate_limits: bad } }), / 19% .* 41% /, `${resets_at}`);
+  }
 });
 
 test('context: warns from 80%, and says nothing before the first reply', () => {

@@ -86,13 +86,18 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
   | ($in[3] | parse | obj) as $run
   | (if $clock > 0 then $clock else now end) as $now
 
-  | def win: if type == "object" and (.used_percentage | num) and (.resets_at | num) then . else null end;
+  # No real window resets later than its own length from now. $max is that plus some slack for
+  # the clock. Anything later is a bad reading: it would win every comparison below, and jq
+  # aborts on dates far enough away.
+  | def win($max): if type == "object" and (.used_percentage | num) and (.resets_at | num)
+      and .resets_at <= $now + $max then . else null end;
+    def win5: win(21600); def win7: win(691200);
     # Same rule as merge() below: the newer window, else the higher reading.
     def newest(a; b): if a == null then b elif b == null then a
       elif [a.resets_at, a.used_percentage] >= [b.resets_at, b.used_percentage] then a else b end;
     ($p.rate_limits | obj) as $new
-  | newest($new.five_hour | win; $old.five_hour | win) as $h5
-  | newest($new.seven_day | win; $old.seven_day | win) as $d7
+  | newest($new.five_hour | win5; $old.five_hour | win5) as $h5
+  | newest($new.seven_day | win7; $old.seven_day | win7) as $d7
 
   | ($p.context_window | obj | .used_percentage) as $ctx
   # Context is empty before the first reply and again after /compact, so the API time counts too.
@@ -128,7 +133,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
     # Set by a Claude apps gateway, which may send no 5h or 7d window at all. The dollar fields
     # are optional. Per session: it is not in the shared snapshot.
     def spend:
-      ($new.spend_limit | win) as $l
+      ($new.spend_limit | win(3456000)) as $l   # monthly at most, so 40 days
       | if $l == null or $l.resets_at <= $now then null
         else $l.used_percentage as $u
           | ($new.spend_limit.limit_usd | if num then " of $\(. * 100 | round / 100)" else "" end) as $of
@@ -207,7 +212,9 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
 # their last API response -- days old, sometimes. Usage only grows within a
 # window, so merge per window instead of last-writer-wins: a later resets_at is
 # a new window and replaces; the same window keeps the higher reading; an older
-# or absent window never overwrites. Writes the result to $tmp.
+# or absent window never overwrites. A window that could not be real is dropped, stored or
+# new, by the same bounds as the line above. Writes the result to $tmp, or fails when no
+# window is still open: the worker reads a fresh snapshot of expired ones as "not capped".
 merge() {
   jq --argjson prev "$1" '
     def pick(o; n):
@@ -217,10 +224,14 @@ merge() {
       else o end;
     def reading(r):
       [r.five_hour, r.seven_day] | map(if . then [.used_percentage, .resets_at] else null end);
-    ($prev.rate_limits // {}) as $o
-    | {five_hour: pick($o.five_hour; .rate_limits.five_hour),
-       seven_day: pick($o.seven_day; .rate_limits.seven_day)}
+    def win($max): if type == "object" and (.used_percentage | type) == "number"
+      and (.resets_at | type) == "number" and .resets_at <= now + $max then . else null end;
+    def windows: {five_hour: (.five_hour | win(21600)), seven_day: (.seven_day | win(691200))};
+    ($prev.rate_limits // {} | windows) as $o
+    | (.rate_limits | windows) as $n
+    | {five_hour: pick($o.five_hour; $n.five_hour), seven_day: pick($o.seven_day; $n.seven_day)}
     | with_entries(select(.value != null)) as $merged
+    | if any($merged[]; .resets_at > now) then . else error("no open window") end
     # captured_at means "last time a reading changed", not "last tick": idle sessions
     # re-send old readings forever. A stale unchanged reading ages out and fails closed,
     # by design.
@@ -273,6 +284,7 @@ snapshot() {
   # later merge: when the merge fails, it is retried once from an empty one.
   { merge "$prev" || merge '{}'; } 2>/dev/null \
     && mv "$tmp" "$state"   # write-then-rename: readers never see half a file
+  return 0   # nothing worth saving is not a failure
 }
 
 if [ -n "$ABW_STATUSLINE_FOREGROUND" ]; then

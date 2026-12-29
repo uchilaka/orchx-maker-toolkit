@@ -32,7 +32,9 @@ const settle = async (home, done) => {
   }
 };
 const saved = (home) => JSON.parse(readFileSync(stateFile(home), 'utf8')).rate_limits;
-const w = (used_percentage, resets_at) => ({ used_percentage, resets_at });
+// Resets are offsets from an hour ahead: only a window that is still open is worth saving.
+const T0 = Math.floor(Date.now() / 1000) + 3600;
+const w = (used_percentage, resets) => ({ used_percentage, resets_at: T0 + resets });
 
 // Sequential runs share one state file; each step is [input, expected saved rate_limits].
 test('merge: fresh, stale idle keeps higher, growth, new 5h window replaces, older ignored', () => {
@@ -56,6 +58,30 @@ test('no rate_limits: prints placeholder line and writes no file', () => {
   const r = run(home, undefined);
   assert.strictEqual(r.stdout.trim(), 'O · 5h – · 7d –');
   assert.ok(!existsSync(stateFile(home)));
+});
+
+// The guard that stops the worker reads this file, so a reading no real window could have must
+// not get in: the merge keeps the latest reset, and every true reading would lose to it.
+test('a reset no real window could have is never saved, and a stored one heals', () => {
+  const ms = { used_percentage: 5, resets_at: T0 * 1000 };
+  const home = tmpHome();
+  run(home, { five_hour: ms });
+  assert.ok(!existsSync(stateFile(home)));
+  for (const bad of [ms, w(5, 7 * 3600), { used_percentage: 5, resets_at: 1e18 }, { used_percentage: '5', resets_at: T0 }, 7]) {
+    mkdirSync(stateDir(home), { recursive: true });
+    writeFileSync(stateFile(home), JSON.stringify({ captured_at: 1, rate_limits: { five_hour: bad } }));
+    const r = run(home, { five_hour: w(99, 0) });
+    assert.match(r.stdout, /99%/, JSON.stringify(bad));
+    assert.deepStrictEqual(saved(home), { five_hour: w(99, 0) }, JSON.stringify(bad));
+  }
+});
+
+test('windows that have all reset write nothing: a fresh snapshot of them reads as not capped', () => {
+  const home = tmpHome();
+  run(home, { five_hour: w(90, -7200), seven_day: w(90, -7200) });
+  assert.ok(!existsSync(stateFile(home)));
+  run(home, { five_hour: w(90, -7200), seven_day: w(40, 0) });
+  assert.strictEqual(saved(home).seven_day.used_percentage, 40, 'one open window is enough');
 });
 
 // A fresh snapshot with no window in it reads as "not capped" to the worker, so a gateway
@@ -101,7 +127,7 @@ test('render is not blocked by a fresh lock (returns within 500ms)', () => {
   const home = tmpHome();
   withLock(home, 0);
   const t0 = Date.now();
-  const r = run(home, { five_hour: w(19, 4_000_000_000) }, false);
+  const r = run(home, { five_hour: w(19, 500) }, false);
   assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0}ms`);
   assert.ok(r.stdout.includes('19%'));
 });
