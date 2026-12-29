@@ -44,6 +44,9 @@ const PRIVATE = {
   token: /(?<![0-9A-Za-z-])(?:ntn_|secret_|pst_|sk-|ghp_|gh[ous]_|github_pat_|xox[abp]-)[\w-]{8,}|AKIA[0-9A-Z]{16}/,
   'private key': /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 };
+// The labels the gate ships with. config.mjs refuses config entries that reuse one,
+// so a copied config line can never replace a built-in and fail the gate open.
+export const BUILTIN_LABELS = Object.keys(PRIVATE);
 // Disguises for the same private detail: an @ encoded as an HTML entity or %40, and markdown
 // backslash escapes (alice\@example.com, example\.com). Scanned in addition to the raw line,
 // never instead of it, so a pattern anchored on the original text still sees it.

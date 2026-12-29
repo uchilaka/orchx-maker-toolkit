@@ -3,6 +3,7 @@
 // because it decides where a document gets published.
 import fs from 'node:fs';
 import path from 'node:path';
+import { BUILTIN_LABELS } from './document.mjs';
 
 export class PlaybookError extends Error {}
 
@@ -104,6 +105,16 @@ export function loadConfig(env) {
     }
   }
   for (const [label, pattern] of Object.entries(config.private)) {
+    // A label naming a built-in would replace it — silently opening the one gate
+    // that stands between a draft and a public gist. Refuse the collision.
+    if (BUILTIN_LABELS.includes(label)) {
+      throw new PlaybookError(`${file}: "${label}" names a built-in pattern and can't be replaced; rename your label`);
+    }
+    // An empty or map value would become RegExp("[object Object]") — a character
+    // class matching almost every line, blocking every publish under a mystery label.
+    if (typeof pattern !== 'string') {
+      throw new PlaybookError(`${file}: the pattern for "${label}" must be a quoted regular expression`);
+    }
     try {
       RegExp(pattern);
     } catch {

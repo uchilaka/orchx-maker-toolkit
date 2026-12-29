@@ -140,6 +140,20 @@ test('a config it cannot read is an error, never a guess', async () => {
   assert.match(out, /config\.yml.*line 1/);
 });
 
+test('a private label that names a built-in is refused, not merged over it', async () => {
+  configure('private:\n  token: \'nomatch\'\n');
+  const { status, out } = await cli(['destinations']);
+  assert.equal(status, 2);
+  assert.match(out, /names a built-in/);
+});
+
+test('a private pattern that is not a string is refused', async () => {
+  configure('private:\n  typo:\n');
+  const { status, out } = await cli(['destinations']);
+  assert.equal(status, 2);
+  assert.match(out, /must be a quoted regular expression/);
+});
+
 // --- where
 
 test("a project's drafts go in its docs folder by default", async () => {
