@@ -17,7 +17,8 @@
         "./.claude/skills/hand-off",
         "./.claude/skills/explain-diff",
         "./.claude/skills/spawn-tab",
-        "./.claude/skills/name-tab"
+        "./.claude/skills/name-tab",
+        "./.claude/skills/playbook"
       ]
     },
     {

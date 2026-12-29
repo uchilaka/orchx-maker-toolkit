@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`/playbook`:** turns what a session just worked out into a playbook someone can follow. It looks for one that already covers the topic first, and otherwise writes a draft in the project's docs folder or a personal one, previews it with `/browse`, and asks one question at a time until nothing is left to confirm. Publishing is optional: a GitHub gist, a Notion page, a blog's content folder, or steps for pasting it into an editor such as Substack's, depending on what `~/.config/playbook/config.yml` lists. It previews before it publishes, stops on private details such as email addresses and tokens, and won't replace a published copy someone has edited.
+
 ## [0.16.0-alpha] - 2026-12-27
 
 ### Added
