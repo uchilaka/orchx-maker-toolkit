@@ -106,9 +106,27 @@ test('limits: the caps come from the worker config, and a bad one falls back to 
   assert.ok(at('teams: [LAR]\n  usage_cap_5h : 50 # lower while I am travelling\r\n'));
   assert.ok(!at('usage_cap_7d: 50\n'), 'the other window');
   assert.ok(!at('# usage_cap_5h: 50\n'), 'a comment');
-  for (const bad of ['usage_cap_5h: 0\n', 'usage_cap_5h: 101\n', 'usage_cap_5h: a[$(id)]\n', 'usage_cap_5h: 5.5\n']) {
+  for (const bad of ['usage_cap_5h: 0\n', 'usage_cap_5h: 101\n', 'usage_cap_5h: a[$(id)]\n', 'usage_cap_5h: 0.5\n', 'usage_cap_5h: 100.5\n', 'usage_cap_5h: 50.\n']) {
     assert.ok(!at(bad), bad);
   }
+});
+
+test('limits: a cap is read as the worker reads it, decimals and leading zeros included', () => {
+  const at = (used, config) => line({ limits: five(used), config });
+  assert.match(at(80, 'usage_cap_5h: 92.5\n'), / 80% ↻/);
+  assert.match(at(92.4, 'usage_cap_5h: 92.5\n'), / 92% ↻/);
+  assert.match(at(92.5, 'usage_cap_5h: 92.5\n'), / 92% at cap ↻/);
+  assert.match(at(94, 'usage_cap_5h: 92.5\n'), / 94% over cap ↻/);
+  assert.match(at(60, 'usage_cap_5h: 050\n'), / 60% over cap ↻/);
+  assert.match(at(99.9, 'usage_cap_5h: 100.0\n'), / 99% almost out ↻/);
+});
+
+test('limits: the 7d window has its own cap, and none without the worker', () => {
+  const at = (used, opts) => line({ limits: { ...LIMITS, seven_day: w(used, NOW + 96 * HOUR) }, ...opts });
+  assert.match(at(60, { config: 'usage_cap_7d: 50\n' }), /7d .* 60% over cap/);
+  assert.match(at(60, { config: 'usage_cap_5h: 50\n' }), /7d .* 60% ↻/);
+  assert.match(at(76, { config: '' }), /7d .* 76% over cap/);
+  assert.match(at(82), /7d .* 82% ↻/);
 });
 
 test('limits: an idle session shows the newest shared reading, not its own old one', () => {

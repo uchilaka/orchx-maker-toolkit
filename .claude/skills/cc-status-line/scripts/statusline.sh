@@ -44,11 +44,13 @@ cfg_file=${ABW_CONFIG:-$HOME/.config/agentic-backlog-worker/config.yml}
 # "Over cap" only means something where the worker has run or been configured. Anywhere else
 # nothing stops at 75%, so the warning waits until the window is really running low.
 if [ -e "$run_file" ] || [ -e "$cfg_file" ]; then worker=true; else worker=false; fi
-cap_of() {  # $1 key; prints its value, or the worker's default for anything but a plain 1-100
-  local re="(^|"$'\n'")[[:space:]]*$1[[:space:]]*:[[:space:]]*([0-9]{1,3})[[:space:]]*(#[^"$'\n'"]*)?("$'\r'"?"$'\n'"|"$'\r'"?\$)"
-  if [[ $cfg =~ $re ]] && [ "$((10#${BASH_REMATCH[2]}))" -ge 1 ] && [ "$((10#${BASH_REMATCH[2]}))" -le 100 ]; then
-    REPLY=$((10#${BASH_REMATCH[2]}))
-  else REPLY=75; fi
+cap_of() {  # $1 key; sets REPLY to its value, or to the worker's default for anything but 1-100
+  local re="(^|"$'\n'")[[:space:]]*$1[[:space:]]*:[[:space:]]*0*([0-9]{1,3})(\.[0-9]+)?[[:space:]]*(#[^"$'\n'"]*)?("$'\r'"?"$'\n'"|"$'\r'"?\$)"
+  REPLY=75
+  [[ $cfg =~ $re ]] || return 0
+  local whole=$((10#${BASH_REMATCH[2]})) part=${BASH_REMATCH[3]}
+  if [ "$whole" -ge 1 ] && [ "$whole" -lt 100 ]; then REPLY=$whole$part
+  elif [ "$whole" -eq 100 ] && [[ $part =~ ^(\.0+)?$ ]]; then REPLY=100; fi
 }
 cap5=90 cap7=90
 if $worker; then
@@ -114,7 +116,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
         | tone($u; $cap) as $tone
         | (if $u >= 100 then "limit hit" elif $u >= 95 then "\($pct)% almost out"
            elif $u >= $cap and ($worker | not) then "\($pct)% running low"
-           elif $pct == $cap then "\($pct)% at cap" elif $u >= $cap then "\($pct)% over cap"
+           elif $pct == ($cap | floor) and $u >= $cap then "\($pct)% at cap" elif $u >= $cap then "\($pct)% over cap"
            else "\($pct)%" end) as $says
         # Any use at all fills one cell, and only a full window fills all ten.
         | ([[($u / 10 | ceil), 0] | max, (if $u >= 100 then 10 else 9 end)] | min) as $n
