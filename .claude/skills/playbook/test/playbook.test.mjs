@@ -21,16 +21,33 @@ const NOTION = 'destinations:\n  lab:\n    type: notion\n    parent: abc\n    to
 let root, home, repo, env, commands, notion, gist;
 
 // Keeps pages and blocks in memory, and answers the calls the publisher makes.
+// The `pages` map holds each page's block list; a block with `children` is a
+// nested container, and `nest`/`pad`/`truncated` steer the shape the publisher
+// must handle but the flat happy path never sees.
 function fakeNotion() {
   let n = 0;
   const id = () => `id${++n}`;
   const pages = new Map();
+  const listFor = (key) => {
+    const page = pages.get(key);
+    if (page) return page.blocks;
+    const walk = (list) => {
+      for (const b of list) {
+        if (b.id === key) return b.children ?? null;
+        if (b.children) { const hit = walk(b.children); if (hit) return hit; }
+      }
+      return null;
+    };
+    return walk([...pages.values()].flatMap((p) => p.blocks)) ?? [];
+  };
   return {
     pages,
     failUploads: false,
+    nest: false,
+    pad: 0,
+    truncated: false,
     async request(verb, url, body) {
       const [, kind, key, rest] = url.split('?')[0].split('/');
-      const blocks = () => pages.get(key).blocks;
       if (verb === 'POST' && kind === 'pages') {
         const page = id();
         pages.set(page, { title: body.properties.title.title[0].text.content, parent: body.parent.page_id, blocks: [] });
@@ -42,24 +59,34 @@ function fakeNotion() {
         return rest === 'send' ? {} : { id: `up-${body.filename.match(/-(\d+)\./)[1]}` };
       }
       if (rest === 'markdown' && verb === 'PATCH') {
-        pages.get(key).blocks = body.replace_content.new_str.split('\n\n').map((text) => ({ id: id(), text }));
+        let blocks = body.replace_content.new_str.split('\n\n').map((text) => ({ id: id(), text }));
+        // nest: each diagram marker sits inside a container block, so placement must
+        // descend. pad: push it past the first page of children, so it must paginate.
+        if (this.nest) blocks = blocks.map((b) => (/^PLAYBOOKIMAGE\d+$/.test(b.text ?? '') ? { id: id(), children: [b] } : b));
+        if (this.pad) blocks.unshift(...Array.from({ length: this.pad }, () => ({ id: id(), text: 'pad' })));
+        pages.get(key).blocks = blocks;
         return {};
       }
       if (rest === 'markdown') {
-        const text = blocks().map((b) => b.text ?? `<image source="https://files.test/${b.upload}?sig=${++n}" />`);
+        if (this.truncated) return { markdown: '', truncated: true, unknown_block_ids: [] };
+        const text = listFor(key).map((b) => b.text ?? `<image source="https://files.test/${b.upload}?sig=${++n}" />`);
         return { markdown: text.join('\n\n'), truncated: false, unknown_block_ids: [] };
       }
       if (rest === 'children' && verb === 'GET') {
+        const list = listFor(key);
+        const from = Number(new URLSearchParams(url.split('?')[1] ?? '').get('start_cursor') ?? '0');
+        const size = 2; // smaller than the caller's page_size=100, on purpose
         return {
-          results: blocks().map((b) => ({
-            id: b.id, type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: b.text ?? '' }] },
-          })),
-          next_cursor: null,
+          results: list.slice(from, from + size).map((b) => (b.children
+            ? { id: b.id, type: 'callout', has_children: true, callout: { rich_text: [] } }
+            : { id: b.id, type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: b.text ?? '' }] } })),
+          next_cursor: list.length > from + size ? String(from + size) : null,
         };
       }
       if (rest === 'children') {
-        const at = blocks().findIndex((b) => b.id === body.position.after_block.id);
-        blocks().splice(at + 1, 0, { id: id(), upload: body.children[0].image.file_upload.id });
+        const list = listFor(key);
+        const at = list.findIndex((b) => b.id === body.position.after_block.id);
+        list.splice(at + 1, 0, { id: id(), upload: body.children[0].image.file_upload.id });
         return {};
       }
       if (kind === 'pages') {
@@ -67,7 +94,15 @@ function fakeNotion() {
         return {};
       }
       if (verb === 'DELETE') {
-        for (const p of pages.values()) p.blocks = p.blocks.filter((b) => b.id !== key);
+        for (const p of pages.values()) {
+          const drop = (list) => {
+            const keep = list.filter((b) => b.id !== key);
+            list.length = 0;
+            list.push(...keep);
+            for (const b of keep) if (b.children) drop(b.children);
+          };
+          drop(p.blocks);
+        }
         return {};
       }
       throw new Error(`unexpected ${verb} ${url}`);
@@ -425,6 +460,30 @@ test('two diagrams land under their own markers, in order', async () => {
   assert.deepEqual(body.filter((t) => t.startsWith('IMAGE:')), ['IMAGE:up-1', 'IMAGE:up-2']);
   assert.ok(body.indexOf('IMAGE:up-1') < body.indexOf('Between.'), 'the first image sits with the first diagram');
   assert.ok(body.indexOf('IMAGE:up-2') > body.indexOf('Between.'), 'the second image sits with the second diagram');
+});
+
+test('placement follows pagination cursors and descends nested blocks', async () => {
+  configure(NOTION);
+  await publish(good('T', DIAGRAM), 'lab', '--commit');
+  notion.nest = true;
+  notion.pad = 4; // the container now sits on page 2 of the page's children
+  assert.equal((await publish(good('T', DIAGRAM), 'lab', '--commit', '--overwrite')).status, 0);
+  const [page] = notion.pages.values();
+  const flat = [...page.blocks, ...page.blocks.flatMap((b) => b.children ?? [])];
+  assert.equal(flat.filter((b) => b.upload === 'up-1').length, 1, 'the image was placed inside its container');
+  assert.ok(!flat.some((b) => (b.text ?? '').includes('PLAYBOOKIMAGE')), 'and its marker was deleted');
+});
+
+test('a page Notion cannot hand back in full is never compared or replaced', async () => {
+  configure(NOTION);
+  await publish(good(), 'lab', '--commit');
+  const [page] = notion.pages.values();
+  const before = structuredClone(page.blocks);
+  notion.truncated = true;
+  const { status, out } = await publish(good(), 'lab', '--commit');
+  assert.equal(status, 2);
+  assert.match(out, /can't be read back in full/);
+  assert.deepEqual(page.blocks, before, 'nothing was replaced');
 });
 
 test('a failed upload leaves the Notion page alone', async () => {
