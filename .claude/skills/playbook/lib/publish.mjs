@@ -89,7 +89,15 @@ const KINDS = {
             if (e.code !== 'EEXIST') throw e;
             throw new PlaybookError(`${file} is already there, perhaps as a link. Nothing published.`);
           }
-        } else fs.writeFileSync(file, text);
+        } else {
+          // 'wx' only covers creation. An update must not write through a link planted
+          // at the recorded path since — that's how "committing and deploying stays
+          // with you" turns into overwriting whatever the link points at.
+          if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+            throw new PlaybookError(`${file} is a link now. Nothing published through it.`);
+          }
+          fs.writeFileSync(file, text);
+        }
         return { id: file, url: file };
       },
     };

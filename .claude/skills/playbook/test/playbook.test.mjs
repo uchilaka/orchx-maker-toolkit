@@ -461,6 +461,19 @@ test('a folder destination never writes through a symlink left at the target', a
   assert.ok(!fs.existsSync(escape));
 });
 
+test('an update never writes through a symlink planted after the first publish', async () => {
+  configure('destinations:\n  blog:\n    type: folder\n    path: ~/blog/posts\n');
+  assert.equal((await publish(good(), 'blog', '--commit')).status, 0);
+  const post = path.join(home, 'blog/posts/restart-the-shop.md');
+  const escape = path.join(root, 'escape.md');
+  fs.rmSync(post);
+  fs.symlinkSync(escape, post);
+  const { status, out } = await publish(good(), 'blog', '--commit', '--overwrite');
+  assert.equal(status, 2);
+  assert.match(out, /is a link now/);
+  assert.ok(!fs.existsSync(escape), 'the link target was never written');
+});
+
 test('diagrams export from the scanned text, not a re-read of the source file', async () => {
   configure(NOTION);
   const base = good('Race', DIAGRAM);
