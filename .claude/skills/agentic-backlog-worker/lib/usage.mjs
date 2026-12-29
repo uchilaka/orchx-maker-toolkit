@@ -43,7 +43,7 @@ export function readUsage({
 
 // Caps are inclusive (>= cap is capped). Check order: missing, stale, 7d, 5h.
 export function capStatus(usage, config) {
-  if (usage.state === 'missing') return { capped: true, reason: 'no usage reading' };
+  if (usage.state === 'missing') return { capped: true, reason: 'no usage reading (the status-line skill writes it: is it installed?)' };
   if (usage.state === 'stale') return { capped: true, reason: 'usage reading is stale' };
   // Fail closed: only an explicit 'ok' state with valid caps can be uncapped.
   if (usage.state !== 'ok') return { capped: true, reason: 'unknown usage state' };
