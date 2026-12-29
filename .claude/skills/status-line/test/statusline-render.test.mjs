@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { abwEnv, NOW, tmpRoot, writeJson } from './helpers.mjs';
+import { lineEnv, NOW, tmpRoot, writeJson } from './helpers.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'statusline.sh');
 const SID = '11111111-2222-3333-4444-555555555555';
@@ -19,7 +19,7 @@ const ended = (tickets, extra = {}) => active(tickets, { active: false, stoppedA
 
 function render({ limits = LIMITS, ctx = 34, cols = 120, rc = true, run, snap, config, payload = {} } = {}) {
   const root = tmpRoot('abw-render-');
-  const env = { ...abwEnv(root), TZ: 'UTC', COLUMNS: String(cols), ABW_STATUSLINE_FOREGROUND: '1' };
+  const env = { ...lineEnv(root), TZ: 'UTC', COLUMNS: String(cols), ABW_STATUSLINE_FOREGROUND: '1' };
   if (rc !== null) writeJson(path.join(env.HOME, '.claude/sessions/1.json'), { sessionId: SID, ...(rc ? { bridgeSessionId: 'b' } : {}) });
   if (run !== undefined) writeJson(path.join(env.ABW_STATE_DIR, 'run.json'), run);
   if (snap !== undefined) writeJson(path.join(env.HOME, '.claude/state/statusline/rate-limits.json'), snap);

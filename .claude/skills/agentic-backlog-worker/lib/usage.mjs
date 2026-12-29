@@ -1,4 +1,4 @@
-// Reads the rate-limit snapshot written by scripts/statusline.sh and decides whether usage is
+// Reads the rate-limit snapshot written by the status-line skill and decides whether usage is
 // capped. All times are Unix seconds. Anything unreadable fails closed as 'missing'.
 import { DEFAULTS, snapshotPath, isNum, readJson } from './config.mjs';
 
