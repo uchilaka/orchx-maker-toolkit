@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run } from '../lib/cli.mjs';
-import { parseYaml } from '../lib/config.mjs';
+import { parseYaml, PlaybookError } from '../lib/config.mjs';
 import { client } from '../lib/notion.mjs';
 
 const LABEL = '# where: project root | who: operator | secrets: none | does: read-only';
@@ -37,7 +37,7 @@ function fakeNotion() {
         return { id: page, url: `https://notion.test/${page}` };
       }
       if (kind === 'file_uploads') {
-        if (this.failUploads) throw new Error('upload failed');
+        if (this.failUploads) throw new PlaybookError('Notion answered 500: upload failed');
         // An id that names its file, so a test can tell which upload landed where.
         return rest === 'send' ? {} : { id: `up-${body.filename.match(/-(\d+)\./)[1]}` };
       }
@@ -512,4 +512,11 @@ test('the Notion client waits out a rate limit, and hides the token and signed l
   assert.deepEqual(waits, [2000]);
   await assert.rejects(api.request('GET', '/pages/p'), (e) =>
     /400/.test(e.message) && !e.message.includes('ntn_secret') && !e.message.includes('sig='));
+});
+
+test('a bug the skill did not foresee rethrows for the stack, not a usage line', async () => {
+  await assert.rejects(
+    cli(['destinations'], { exec: () => { throw new TypeError('boom'); } }),
+    TypeError,
+  );
 });

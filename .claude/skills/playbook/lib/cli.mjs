@@ -86,6 +86,9 @@ export async function run(argv, ctx) {
         return 2;
     }
   } catch (e) {
+    // Only expected refusals print one line and exit 2. A TypeError is a bug:
+    // let it reach Node so the stack prints instead of masquerading as usage.
+    if (!(e instanceof PlaybookError)) throw e;
     print(`error: ${e.message}`);
     return 2;
   }
