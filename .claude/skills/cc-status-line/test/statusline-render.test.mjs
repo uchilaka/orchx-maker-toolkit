@@ -41,6 +41,11 @@ const plain = (s) => s.replace(/\x1b\[\d+m/g, '');
 const line = (opts) => plain(render(opts));
 const colors = (s) => [...s.matchAll(/\x1b\[(\d+)m([^\x1b]*)/g)].filter((m) => m[1] !== '0').map((m) => [m[1], m[2]]);
 const five = (used, resetsIn = 2 * HOUR) => ({ ...LIMITS, five_hour: w(used, NOW + resetsIn) });
+// What the 5h window says beside its meter, and the first color on the line.
+const said = (used, opts) => {
+  const out = render({ limits: five(used), ...opts });
+  return [plain(out).match(/([^─━┃╋]+) ↻10:00/)[1].trim(), colors(out)[0]?.[0]];
+};
 const meter = (opts) => line(opts).match(/5h ([━─┃╋]+) /)?.[1];
 
 test('at rest: every segment, and no warning color', () => {
@@ -74,22 +79,14 @@ test('meter: use hidden behind the tick still shows, as a cross', () => {
 });
 
 test('limits: with the worker here, a warning names its cap in words', () => {
-  const said = (used) => {
-    const out = render({ limits: five(used), config: '' });
-    return [plain(out).match(/([^─━┃╋]+) ↻10:00/)[1].trim(), colors(out)[0]?.[0]];
-  };
-  assert.deepStrictEqual(said(74), ['74%', '90']);
-  assert.deepStrictEqual(said(75), ['75% at cap', '33']);
-  assert.deepStrictEqual(said(82), ['82% over cap', '33']);
-  assert.deepStrictEqual(said(95), ['95% almost out', '31']);
-  assert.deepStrictEqual(said(100), ['limit hit', '31']);
+  assert.deepStrictEqual(said(74, { config: '' }), ['74%', '90']);
+  assert.deepStrictEqual(said(75, { config: '' }), ['75% at cap', '33']);
+  assert.deepStrictEqual(said(82, { config: '' }), ['82% over cap', '33']);
+  assert.deepStrictEqual(said(95, { config: '' }), ['95% almost out', '31']);
+  assert.deepStrictEqual(said(100, { config: '' }), ['limit hit', '31']);
 });
 
 test('limits: without the worker, warnings start at 90% and never mention a cap', () => {
-  const said = (used) => {
-    const out = render({ limits: five(used) });
-    return [plain(out).match(/([^─━┃╋]+) ↻10:00/)[1].trim(), colors(out)[0]?.[0]];
-  };
   assert.deepStrictEqual(said(75), ['75%', '90']);
   assert.deepStrictEqual(said(89.9), ['89%', '90']);
   assert.deepStrictEqual(said(90), ['90% running low', '33']);
@@ -172,18 +169,20 @@ test('spend: a gateway spend limit shows with its reset, and in dollars when the
 
 test('spend: a reset over 6 days away is a date, not a weekday that could be this week', () => {
   assert.match(line({ limits: { spend_limit: w(42, NOW + 17 * 24 * HOUR) } }), / ↻Feb 1 /);
+  assert.match(line({ limits: { spend_limit: w(42, NOW + 5 * 24 * HOUR) } }), / ↻Wed /);
   assert.match(line({ limits: { spend_limit: w(42, NOW + 2 * HOUR) } }), / ↻10:00 /);
+  assert.match(line({ limits: { ...LIMITS, seven_day: w(41, NOW + 2 * HOUR) } }), /7d .* 41% ↻10:00 /, 'and 7d on its last day is a time');
 });
 
 test('spend: warns like the other windows, never by the worker caps', () => {
-  const said = (used, opts) => {
+  const spendSaid = (used, opts) => {
     const out = render({ limits: spend(used, { limit_usd: 50 }), ...opts });
     return [plain(out).match(/spend (.*?) ↻/)[1], colors(out)[0]];
   };
-  assert.deepStrictEqual(said(82, { config: 'usage_cap_5h: 50\n' })[0], '82% of $50');
-  assert.deepStrictEqual(said(91), ['91% of $50 running low', ['33', 'spend 91% of $50 running low']]);
-  assert.deepStrictEqual(said(96)[0], '96% of $50 almost out');
-  assert.deepStrictEqual(said(130), ['limit hit', ['31', 'spend limit hit']]);
+  assert.deepStrictEqual(spendSaid(82, { config: 'usage_cap_5h: 50\n' })[0], '82% of $50');
+  assert.deepStrictEqual(spendSaid(91), ['91% of $50 running low', ['33', 'spend 91% of $50 running low']]);
+  assert.deepStrictEqual(spendSaid(96)[0], '96% of $50 almost out');
+  assert.deepStrictEqual(spendSaid(130), ['limit hit', ['31', 'spend limit hit']]);
 });
 
 test('spend: a reset, malformed or hostile limit shows nothing and keeps the line', () => {
@@ -241,6 +240,19 @@ test('worker: a heartbeat over 10 minutes old is a stopped run, as in the sessio
   const out = render({ run: run(601) });
   assert.match(plain(out), /^abw stopped, resume it ·/);
   assert.deepStrictEqual(colors(out)[0], ['31', 'abw stopped, resume it']);
+});
+
+test('worker: waits only while the 5h window is over the worker cap', () => {
+  const says = (limits, config) => line({ run: active([ticket('LAR-1', 'queued')]), limits, config }).match(/^abw ([^·]*) · /)[1];
+  assert.strictEqual(says(five(60), 'usage_cap_5h: 50\n'), 'waiting until 10:00');
+  assert.strictEqual(says(five(80), 'usage_cap_5h: 90\n'), 'working');
+  assert.strictEqual(says(five(90, -60)), 'working', 'that window has reset');
+});
+
+test('worker: a run with no heartbeat is stopped, and a hand-off is yellow', () => {
+  assert.match(line({ run: active([], { heartbeatAt: undefined }) }), /^abw stopped, resume it ·/);
+  assert.deepStrictEqual(colors(render({ run: active([ticket('LAR-1', 'handoff')]) }))[0], ['33', 'abw 1 needs you, working']);
+  assert.deepStrictEqual(colors(render({ run: ended([ticket('LAR-1', 'handoff')]) }))[0], ['33', 'abw 1 needs you']);
 });
 
 test('worker: says nothing without a run, once closed out, or 12 hours after it finished', () => {
@@ -326,6 +338,17 @@ test('fit: meters go first, then the quietest facts', () => {
 test('fit: a window over its cap keeps its place when space runs out', () => {
   const limits = { ...LIMITS, seven_day: w(88, NOW + 96 * HOUR) };
   assert.strictEqual(line({ limits, cols: 46, config: '' }), '5h 19% ↻10:00 · 7d 88% over cap ↻Tue');
+});
+
+test('fit: a nearly full context outranks the model, and a window that has reset is not promoted', () => {
+  assert.strictEqual(line({ ctx: 85, cols: 44 }), 'ctx 85% nearly full · 5h 19% ↻10:00');
+  assert.strictEqual(line({ ctx: 34, cols: 44 }), 'Opus 5.6 · ctx 34% · 5h 19% ↻10:00');
+  const reset = { ...LIMITS, seven_day: w(95, NOW - 1) };
+  assert.strictEqual(line({ limits: reset, cols: 30, config: '' }), 'Opus 5.6 · 5h 19% ↻10:00');
+});
+
+test('fit: with room for one meter, 5h gets it', () => {
+  assert.strictEqual(line({ cols: 74 }), 'Opus 5.6 · ctx 34% · 5h ━━────┃─── 19% ↻10:00 · 7d 41% ↻Tue · RC on');
 });
 
 test('fit: with no COLUMNS, or a bad one, nothing is dropped', () => {

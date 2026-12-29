@@ -507,6 +507,8 @@ test('statusLine: installing cc-status-line re-points a setting that names the o
   const now = path.join(skills, 'cc-status-line', 'scripts', 'statusline.sh');
   assert.strictEqual(run('install', '--no-hooks', 'agentic-backlog-worker').status, 0);
   assert.strictEqual(fs.realpathSync(old), fs.realpathSync(path.join(srcOf('cc-status-line'), 'scripts', 'statusline.sh')));
+  assert.ok(!path.isAbsolute(fs.readlinkSync(path.join(srcOf('agentic-backlog-worker'), 'scripts', 'statusline.sh'))),
+    'an absolute link would point every other checkout at this one');
   writeSettings({ statusLine: { type: 'command', command: `"${old}"`, refreshInterval: 60, padding: 1 } });
 
   const r = run('install', '--with-hooks', 'cc-status-line');
