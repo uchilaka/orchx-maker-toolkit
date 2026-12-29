@@ -58,14 +58,6 @@ test('no rate_limits: prints placeholder line and writes no file', () => {
   assert.ok(!existsSync(stateFile(home)));
 });
 
-test('bar color and fill by band: 19 green/1, 53 yellow/5, 82 red/8', () => {
-  for (const [pct, color, n] of [[19, '\x1b[32m', 1], [53, '\x1b[33m', 5], [82, '\x1b[31m', 8]]) {
-    const out = run(tmpHome(), { five_hour: w(pct, 4_000_000_000) }).stdout;
-    assert.ok(out.includes(`${color}${'█'.repeat(n)}░`), `${pct}%: ${JSON.stringify(out)}`);
-    assert.strictEqual((out.match(/█/g) || []).length, n);
-  }
-});
-
 test('20 parallel writers: valid JSON, max reading wins, no temp files left', async () => {
   const home = tmpHome();
   const readings = Array.from({ length: 20 }, (_, i) => 10 + i * 3);
@@ -236,9 +228,9 @@ test('remote control: on when this session has a bridge id, off when it has none
   const on = runRc(JSON.stringify({ pid: 2, sessionId: SID, bridgeSessionId: 'session_abc' }));
   assert.strictEqual(on, 'O · 5h – · 7d – · \x1b[32mRC on\x1b[0m');
   const off = runRc(JSON.stringify({ pid: 2, sessionId: SID }));
-  assert.strictEqual(off, 'O · 5h – · 7d – · \x1b[2mRC off\x1b[0m');
+  assert.strictEqual(off, 'O · 5h – · 7d – · RC off');
   const nulled = runRc(JSON.stringify({ pid: 2, sessionId: SID, bridgeSessionId: null }));
-  assert.strictEqual(nulled, 'O · 5h – · 7d – · \x1b[2mRC off\x1b[0m', 'a null bridge id reads as off');
+  assert.strictEqual(nulled, 'O · 5h – · 7d – · RC off', 'a null bridge id reads as off');
 });
 
 test('remote control: a file that only mentions the id, sorting first, does not hide this session', () => {

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Status line for Claude Code. Shows model + rate-limit usage and whether Remote
-# Control is on for this session, and snapshots rate_limits to a state file so
+# Status line for Claude Code. Shows how the backlog worker is doing, the model, context
+# and rate-limit usage, and whether Remote Control is on for this session, and snapshots rate_limits to a state file so
 # /agentic-backlog-worker can read usage without an API of its own (Claude Code
 # only exposes it here).
 IFS= read -rd '' input || true   # all of stdin, without forking cat
@@ -31,22 +31,146 @@ if [[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9-]+)\" ]]; t
   [ -n "$rc_match" ] && { rc_json=$(<"${rc_match%%$'\n'*}"); } 2>/dev/null
 fi
 
-# Bars turn yellow at 50% and red at 75% (the worker's default stop line).
-# Rendered and printed first: the visible bar must never wait on the snapshot.
-jq -r --arg rc "$rc_json" '
-  def color(p): if p >= 75 then "\u001b[31m" elif p >= 50 then "\u001b[33m" else "\u001b[32m" end;
-  def bar(p): (p/10|floor) as $n | ("█" * $n) + ("░" * (10-$n));
-  def win($name; w):
-    if w then
-      (w.used_percentage|floor) as $p
-      | "\($name) \(color($p))\(bar($p)) \($p)%\u001b[0m ↻\(w.resets_at|strflocaltime("%a %H:%M"))"
-    else "\($name) –" end;
-  def rc:
-    ($rc | try fromjson catch null) as $s
-    | if ($s | type) != "object" or .session_id == null or $s.sessionId != .session_id then ""
-      elif ($s.bridgeSessionId | type) == "string" then " · \u001b[32mRC on\u001b[0m"
-      else " · \u001b[2mRC off\u001b[0m" end;
-  "\(.model.display_name) · \(win("5h"; .rate_limits.five_hour)) · \(win("7d"; .rate_limits.seven_day))\(rc)"' <<<"$input"
+# What the line may say besides the payload: the shared snapshot (an idle session's own
+# readings can be days old), the worker's run, and the caps the worker stops at. Each is
+# optional, and a missing or corrupt one only costs its segment.
+cfg= snap= run=
+{ snap=$(<"$state"); } 2>/dev/null
+{ run=$(<"${ABW_STATE_DIR:-$HOME/.claude/state/agentic-backlog-worker}/run.json"); } 2>/dev/null
+{ cfg=$(<"${ABW_CONFIG:-$HOME/.config/agentic-backlog-worker/config.yml}"); } 2>/dev/null
+cap_of() {  # $1 key; prints its value, or the worker's default for anything but a plain 1-100
+  local re="(^|"$'\n'")[[:space:]]*$1[[:space:]]*:[[:space:]]*([0-9]{1,3})[[:space:]]*(#[^"$'\n'"]*)?("$'\r'"?"$'\n'"|"$'\r'"?\$)"
+  if [[ $cfg =~ $re ]] && [ "$((10#${BASH_REMATCH[2]}))" -ge 1 ] && [ "$((10#${BASH_REMATCH[2]}))" -le 100 ]; then
+    REPLY=$((10#${BASH_REMATCH[2]}))
+  else REPLY=75; fi
+}
+cap_of usage_cap_5h; cap5=$REPLY
+cap_of usage_cap_7d; cap7=$REPLY
+# Digits only, like ABW_LOCK_WAIT_S below. Claude Code sets COLUMNS; without it nothing is dropped.
+case $COLUMNS in ''|*[!0-9]*) cols=0;; *) cols=$COLUMNS;; esac
+case $ABW_NOW in ''|*[!0-9]*) clock=0;; *) clock=$ABW_NOW;; esac
+
+# Rendered and printed first: the visible line must never wait on the snapshot.
+#
+# Neutral at rest. Yellow and red mean you may need to act, and the words say why. The meter
+# is heavy and light rules, not shade blocks: iTerm2 draws U+2591 as a solid band, which made
+# 1% look full. Claude Code cuts a row at COLUMNS - 4, so whole segments are dropped to fit,
+# least important first, instead of losing the end of the line.
+#
+# The four inputs go over stdin, split on RS (never valid inside JSON): run.json can outgrow
+# the limit on one argument.
+printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
+  --argjson cap5 "$cap5" --argjson cap7 "$cap7" --argjson cols "$cols" --argjson clock "$clock" '
+  def obj: if type == "object" then . else {} end;
+  def parse: try fromjson catch null;
+  def num: type == "number";
+  # A segment is a list of [text, SGR code or null] spans.
+  def width: map(.[0] | length) | add // 0;
+  def paint: map(select(.[0] != "") | if .[1] then "\u001b[\(.[1])m\(.[0])\u001b[0m" else .[0] end) | join("");
+  def warn: "33"; def bad: "31"; def good: "32"; def quiet: "90";
+
+  split("\u001e") as $in
+  | ($in[0] | fromjson) as $p
+  | ($in[1] | parse) as $s
+  | ($in[2] | parse | obj | .rate_limits | obj) as $old
+  | ($in[3] | parse | obj) as $run
+  | (if $clock > 0 then $clock else now end) as $now
+
+  | def win: if type == "object" and (.used_percentage | num) and (.resets_at | num) then . else null end;
+    # Same rule as merge() below: the newer window, else the higher reading.
+    def newest(a; b): if a == null then b elif b == null then a
+      elif [a.resets_at, a.used_percentage] >= [b.resets_at, b.used_percentage] then a else b end;
+    ($p.rate_limits | obj) as $new
+  | newest($new.five_hour | win; $old.five_hour | win) as $h5
+  | newest($new.seven_day | win; $old.seven_day | win) as $d7
+
+  | def limit($name; $w; $cap; $meter):
+      if $w == null then [["\($name) –", null]]
+      elif $w.resets_at <= $now then [["\($name) open", null]]
+      else ($w.used_percentage) as $u | ($u | floor) as $pct
+        | (if $u >= 95 then bad elif $u >= $cap then warn else null end) as $tone
+        | (if $u >= 100 then "limit hit" elif $u >= 95 then "\($pct)% almost out"
+           elif $pct == $cap then "\($pct)% at cap" elif $u >= $cap then "\($pct)% over cap"
+           else "\($pct)%" end) as $says
+        # Any use at all fills one cell, and only a full window fills all ten.
+        | ([[($u / 10 | ceil), 0] | max, (if $u >= 100 then 10 else 9 end)] | min) as $n
+        # The tick is how much of the window has passed: rules beyond it mean you are using it
+        # faster than it runs out. That is the one thing the percentage cannot say. Where the
+        # used rule reaches the tick, a cross joins them, or 7% used 7% of the way in looks unused.
+        | (if $name == "5h" then 18000 else 604800 end) as $long
+        | ([[(1 - ($w.resets_at - $now) / $long) * 10 | floor, 0] | max, 9] | min) as $tick
+        | def rules($a; $b): ([([$n, $b] | min) - $a, 0] | max) as $used
+            | [["━" * $used // "", $tone], ["─" * ($b - $a - $used) // "", quiet]];
+        [["\($name) ", $tone]]
+          + (if $meter then rules(0; $tick) + [[(if $n > $tick then "╋" else "┃" end), null]] + rules($tick + 1; 10) + [[" ", null]] else [] end)
+          + [[$says, $tone],
+             [" ↻" + ($w.resets_at | strflocaltime(if $name == "5h" or . - $now < 86400 then "%H:%M" else "%a" end)), null]]
+      end;
+
+    # The run lives in one session, so every session says how it is going.
+    def worker:
+      ($run.tickets | if type == "array" then map(obj) else [] end) as $t
+      | def n($st): $t | map(select(.status == $st and .acknowledged != true)) | length;
+        def prs: n("pr") | if . == 0 then [] elif . == 1 then ["1 PR"] else ["\(.) PRs"] end;
+        # Ticket ids come from outside, and this goes to a terminal.
+        def id: .id | if type == "string" and test("^[A-Za-z0-9_-]{1,20}$") then . else "a ticket" end;
+        n("handoff") as $asks | n("capped") as $capped
+      | (if $asks == 0 then [] elif $asks == 1 then ["1 needs you"] else ["\($asks) need you"] end) as $you
+      | if $run.active == true then
+          if ($run.heartbeatAt | num | not) or $now - $run.heartbeatAt > 600
+          then {say: ["stopped, resume it"], tone: bad}
+          else ($t | map(select(.status == "running"))) as $on
+            | (if ($on | length) > 1 then "\($on[0] | id) +\(($on | length) - 1)"
+               elif ($on | length) == 1 then ($on[0] | id)
+               elif $h5 != null and $h5.used_percentage >= $cap5 and $h5.resets_at > $now
+               then "waiting until \($h5.resets_at | strflocaltime("%H:%M"))"
+               else "working" end) as $doing
+            | {say: ($you + [$doing] + prs), tone: (if $asks > 0 then warn else null end)} end
+        else
+          # The PRs are the ones this run opened, merged since or not, so they are news for 12
+          # hours and then stop being shown. Hand-offs stay until they are answered or closed out.
+          (if ($run.stoppedAt | num) and $now - $run.stoppedAt < 43200 then prs else [] end) as $new
+          | if $asks > 0 then {say: ($you + $new), tone: warn}
+            elif $capped > 0 then {say: (["\($capped) to resume"] + $new), tone: warn}
+            elif $new != [] then {say: (["done"] + $new), tone: null}
+            else null end
+        end;
+
+    ($p.context_window | obj | .used_percentage) as $ctx
+  | (try worker catch null) as $w
+  | {
+      model: [["\($p.model.display_name)", null]],
+      ctx: (if ($ctx | num | not) then null
+            elif $ctx >= 80 then [["ctx \($ctx | floor)% nearly full", warn]]
+            else [["ctx \($ctx | floor)%", null]] end),
+      h5: limit("5h"; $h5; $cap5; false), h5m: limit("5h"; $h5; $cap5; true),
+      d7: limit("7d"; $d7; $cap7; false), d7m: limit("7d"; $d7; $cap7; true),
+      rc: (if ($s | type) != "object" or $p.session_id == null or $s.sessionId != $p.session_id then null
+           elif ($s.bridgeSessionId | type) == "string" then [["RC on", good]]
+           else [["RC off", null]] end),
+      abw: (if $w == null then null else [["abw " + ($w.say | join(", ")), $w.tone]] end)
+    } as $seg
+  | (if $cols > 0 then ([$cols - 4, 1] | max) else 100000 end) as $room
+  # The worker says its first fact alone when the rest would push the 5h reading out.
+  | (if $w != null and ($seg.abw | width) + 3 + ($seg.h5 | width) > $room
+     then $seg + {abw: [["abw " + $w.say[0], $w.tone]]} else $seg end) as $seg
+  # Most important first. A window over its cap, or a nearly full context, moves up.
+  | (["abw", "h5"]
+     + (if $d7 != null and $d7.resets_at > $now and $d7.used_percentage >= $cap7 then ["d7"] else [] end)
+     + (if ($ctx | num) and $ctx >= 80 then ["ctx"] else [] end)
+     + ["model", "ctx", "rc", "d7"]) as $rank
+  | reduce $rank[] as $k ({used: -3, keep: []};
+      if $seg[$k] == null or (.keep | index($k)) != null then .
+      elif .used + 3 + ($seg[$k] | width) <= $room then .used += 3 + ($seg[$k] | width) | .keep += [$k]
+      else . end)
+  | (if .keep == [] then .keep = ["h5"] else . end) as $fit
+  # The meters take only space nothing else wants, 5h first.
+  | (reduce ("h5", "d7") as $k ($fit; ($seg[$k + "m"] // [] | width) as $m | ($seg[$k] // [] | width) as $plain
+      | if (.keep | index($k)) != null and .used - $plain + $m <= $room
+        then .used += $m - $plain | .meters += [$k] else . end)) as $fit
+  | [("abw", "model", "ctx", "h5", "d7", "rc") as $k | select($fit.keep | index($k) != null)
+     | $seg[if ($fit.meters // [] | index($k)) != null then $k + "m" else $k end] | paint]
+  | join(" · ")'
 
 # Every open session runs this script, and idle ones report usage cached from
 # their last API response -- days old, sometimes. Usage only grows within a
