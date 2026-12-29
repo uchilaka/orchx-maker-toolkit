@@ -114,7 +114,9 @@ test('limits: the caps come from the worker config, and a bad one falls back to 
 test('limits: an idle session shows the newest shared reading, not its own old one', () => {
   const snap = { captured_at: NOW, rate_limits: five(64) };
   assert.match(line({ snap }), / 64% /);
-  assert.match(line({ snap, limits: null }), / 64% /, 'before the first reply');
+  assert.match(line({ snap, limits: null, ctx: null }), / 64% /, 'before the first reply');
+  assert.match(line({ snap: { rate_limits: { ...LIMITS, seven_day: w(64, NOW + 96 * HOUR) } }, limits: null, ctx: null }), /7d .* 64% /, 'the 7d window too');
+  assert.match(line({ snap, limits: { seven_day: LIMITS.seven_day } }), / 64% /, 'one window of its own is enough to trust the other');
   assert.match(line({ snap: { rate_limits: five(12) } }), / 19% /, 'a higher own reading wins');
   assert.match(line({ snap: { rate_limits: five(12, 4 * HOUR) } }), / 12% ↻12:00/, 'a newer window wins');
 });
@@ -131,6 +133,13 @@ test('limits: a reply with no reading hides the window, since none is coming (AP
   assert.strictEqual(line({ limits: null, ctx: null, payload: { cost: { total_api_duration_ms: 0 } } }), 'Opus 5.6 · 5h – · 7d – · RC on');
   assert.doesNotMatch(line({ limits: { five_hour: LIMITS.five_hour } }), /7d/, 'each window on its own');
   for (const cols of [10, 20, 30]) assert.strictEqual(line({ limits: null, cols, rc: null }).split(' · ')[0], 'Opus 5.6', `${cols}`);
+});
+
+test('limits: after a reply with no window, a snapshot from another account is not shown', () => {
+  for (const snap of [{ rate_limits: LIMITS }, { rate_limits: { five_hour: w(91, NOW - 1), seven_day: w(92, NOW - 1) } }]) {
+    assert.strictEqual(line({ snap, limits: null }), 'Opus 5.6 · ctx 34% · RC on');
+    assert.strictEqual(line({ snap, limits: { spend_limit: w(42, NOW + 48 * HOUR) } }), 'Opus 5.6 · ctx 34% · spend 42% ↻Sun · RC on');
+  }
 });
 
 const spend = (used, extra = {}) => ({ spend_limit: { ...w(used, NOW + 48 * HOUR), ...extra } });

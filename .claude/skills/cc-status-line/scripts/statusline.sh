@@ -82,7 +82,14 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
   split("\u001e") as $in
   | ($in[0] | fromjson) as $p
   | ($in[1] | parse) as $s
-  | ($in[2] | parse | obj | .rate_limits | obj) as $old
+  | ($p.rate_limits | obj) as $new
+  | ($p.context_window | obj | .used_percentage) as $ctx
+  # Context is empty before the first reply and again after /compact, so the API time counts too.
+  | (($ctx | num) or (($p.cost | obj | .total_api_duration_ms) as $ms | ($ms | num) and $ms > 0)) as $replied
+  # Usage comes with a reply, so a reply without any means this session has no such windows (an
+  # API key, Bedrock, a gateway), and the shared ones belong to another account.
+  | (if $replied and $new.five_hour == null and $new.seven_day == null then {}
+     else ($in[2] | parse | obj | .rate_limits | obj) end) as $old
   | ($in[3] | parse | obj) as $run
   | (if $clock > 0 then $clock else now end) as $now
 
@@ -95,18 +102,12 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
     # Same rule as merge() below: the newer window, else the higher reading.
     def newest(a; b): if a == null then b elif b == null then a
       elif [a.resets_at, a.used_percentage] >= [b.resets_at, b.used_percentage] then a else b end;
-    ($p.rate_limits | obj) as $new
-  | newest($new.five_hour | win5; $old.five_hour | win5) as $h5
+    newest($new.five_hour | win5; $old.five_hour | win5) as $h5
   | newest($new.seven_day | win7; $old.seven_day | win7) as $d7
-
-  | ($p.context_window | obj | .used_percentage) as $ctx
-  # Context is empty before the first reply and again after /compact, so the API time counts too.
-  | (($ctx | num) or (($p.cost | obj | .total_api_duration_ms) as $ms | ($ms | num) and $ms > 0)) as $replied
 
   | def tone($u; $at): if $u >= 95 then bad elif $u >= $at then warn else null end;
     def limit($name; $w; $cap; $meter):
-      # Usage comes with a reply. Still none after one means this account has no such window
-      # (an API key, Bedrock), so a dash would sit there forever.
+      # None before a reply is a dash. None after one is final, so a dash would sit there forever.
       if $w == null then (if $replied then null else [["\($name) –", null]] end)
       elif $w.resets_at <= $now then [["\($name) open", null]]
       else ($w.used_percentage) as $u | ($u | floor) as $pct
