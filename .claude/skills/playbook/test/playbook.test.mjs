@@ -368,6 +368,22 @@ test('a record without a hash stops publish, and --overwrite gets past it', asyn
   assert.equal((await publish(good(), 'lab', '--commit', '--overwrite')).status, 0);
 });
 
+test('a published.json that is not JSON stops a publish with a repair hint', async () => {
+  configure(NOTION);
+  write(stateFile(), '{oops');
+  const { status, out } = await publish(good(), 'lab', '--commit');
+  assert.equal(status, 2);
+  assert.match(out, /isn't valid JSON/);
+});
+
+test('saving one record keeps the other playbooks that were already recorded', async () => {
+  configure('destinations:\n  blog:\n    type: folder\n    path: ~/blog/posts\n');
+  write(stateFile(), JSON.stringify({ 'gist:/elsewhere/x.md': { id: 'g1', url: 'u', at: '2026-01-01T00:00:00.000Z', hash: 'h' } }));
+  await publish(good(), 'blog', '--commit');
+  assert.ok(fs.existsSync(stateFile()));
+  assert.ok(Object.keys(JSON.parse(fs.readFileSync(stateFile(), 'utf8'))).includes('gist:/elsewhere/x.md'));
+});
+
 test('stops when someone edited the published copy', async () => {
   configure(NOTION);
   await publish(good(), 'lab', '--commit');

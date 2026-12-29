@@ -127,8 +127,11 @@ const loadRecords = (env) => {
 function saveRecord(env, key, record) {
   const file = recordFile(env);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ ...loadRecords(env), [key]: record }, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(`${file}.tmp`, file);
+  // pid-unique: two publishes in flight must not clobber each other's tmp, and a
+  // stale tmp left by a crash can't arrive with permissions writeFileSync would ignore.
+  const tmp = `${file}.tmp.${process.pid}`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ ...loadRecords(env), [key]: record }, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file);
 }
 
 // Takes the already-read text: the scan and the publish must run on the same bytes, so
@@ -164,7 +167,12 @@ export async function publish(file, dest, { commit, overwrite, env, print, text 
     return 0;
   }
   const made = await dest.write(doc, last);
-  saveRecord(env, key, { id: made.id, url: made.url, name: made.name, at: new Date().toISOString(), hash: hash(await dest.read(made)) });
+  // Record the live copy first: if the read-back or the state write then fails, the
+  // next run updates this same copy instead of silently creating a second one. The
+  // hash lands after; until it does, only --overwrite gets past the edited-since gate.
+  const record = { id: made.id, url: made.url, name: made.name, at: new Date().toISOString() };
+  saveRecord(env, key, record);
+  saveRecord(env, key, { ...record, hash: hash(await dest.read(made)) });
   print(`Published: ${made.url}`);
   return 0;
 }
