@@ -59,8 +59,9 @@ const NOTE = { item: { content: { note: `${CANARY}-note`, content: 'Note' } } };
 const BARE = { item: { content: { content: { Custom: { sections: [{ section_fields: [{ name: 'S', content: `${CANARY}-s` }] }] } }, extra_fields: [{ name: 'K', content: `${CANARY}-k` }] } } };
 
 // Titles and field names are set by whoever shares the vault: a tab or newline
-// could forge rows, and an escape sequence would reach the terminal.
-const HOSTILE = 'a\tb\nWork\tlogin\tFake\tpass://s/zz\u001b]52;c;Zm9v\u0007';
+// could forge rows, an escape sequence would reach the terminal, and invisible
+// or bidirectional characters could reorder a row or hide text from a person.
+const HOSTILE = 'a\tb\nWork\tlogin\tFake\tpass://s/zz\u001b]52;c;Zm9v\u0007\u202e\u2028\u2029\u200b\ufeff\u{e0041}';
 const HOSTILE_LISTING = { items: [{ id: 'i9', share_id: 's', title: HOSTILE, item_type: 'login' }] };
 const HOSTILE_ITEM = { item: { content: { content: { Custom: { sections: [{ section_fields: [{ name: HOSTILE, content: { Text: `${CANARY}-t` } }] }] } } } } };
 
@@ -240,7 +241,7 @@ test('items keeps a hostile title or field name on one row, with no control char
     const lines = r.stdout.split('\n').filter(Boolean);
     assert.strictEqual(lines.length, 1, r.stdout);
     assert.strictEqual(lines[0].split('\t').length, args[0] === '--vault' ? 4 : 2, r.stdout);
-    assert.doesNotMatch(r.stdout, /[\u0000-\u0008\u000b-\u001f\u007f]/);
+    assert.doesNotMatch(r.stdout, /[\u0000-\u0008\u000b-\u001f\u007f]|\p{Cf}|\p{Zl}|\p{Zp}/u);
   }
 });
 

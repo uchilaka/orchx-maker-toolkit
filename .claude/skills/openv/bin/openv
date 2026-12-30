@@ -382,18 +382,24 @@ cmd_export() {
 
 # --- items --------------------------------------------------------------------
 
+# Prefixed to both filters below. Titles and field names come from whoever shares
+# the vault, and an escape sequence would reach the terminal or an agent's
+# transcript, while an invisible or bidirectional character can hide text or
+# reorder a row. So control, format and line-separator characters become "?",
+# including the joiner in some emoji.
+JQ_CLEAN='def clean:
+  if type == "string" then gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") else . end;'
+
 # What `items --fields` keeps from `item view --output json`, the one call here
 # that returns values. An allowlist, not a denylist (plan S1): it emits a field's
 # name and the type it's stored as, and reads a value only to skip an empty
 # login field. Shapes, from S1: login fields under .item.content.content.Login,
 # custom ones under .Custom.sections[].section_fields[] as {name, content:
 # {<Type>: value}}, extra fields the same way, and the note on every item. A
-# kind with no fields (a Note) may be a bare string. Names are set by whoever
-# shares the vault, so control characters become "?" (see ITEM_LIST_JQ).
+# kind with no fields (a Note) may be a bare string.
 # TODO(LAR-582): test sparse items (null content/extra_fields) and missing jq.
-ITEM_FIELDS_JQ='
+ITEM_FIELDS_JQ="$JQ_CLEAN"'
   def stored_as: if type == "object" then (keys[0] // "unknown") else "unknown" end;
-  def clean: gsub("[[:cntrl:]]"; "?");
   .item.content as $c
   | ( if (($c.note // "") | length) > 0 then ["note", "note"] else empty end ),
     ( ($c.content // {}) | if type == "object" then to_entries[] else empty end
@@ -414,13 +420,11 @@ ITEM_FIELDS_JQ='
 '
 
 # What `items` keeps from `item list --output json`, which carries no values
-# (S1). Titles come from whoever shares the vault: @tsv escapes a tab or
-# newline, but an escape sequence would still reach the terminal or an agent's
-# transcript, so every control character becomes "?".
-ITEM_LIST_JQ='
+# (S1).
+ITEM_LIST_JQ="$JQ_CLEAN"'
   .items[]
   | [$v, .item_type, .title, "pass://\(.share_id)/\(.id)"]
-  | map(if type == "string" then gsub("[[:cntrl:]]"; "?") else . end)
+  | map(clean)
   | @tsv
 '
 
