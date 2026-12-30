@@ -151,8 +151,8 @@ Keep the prompt dense and factual: paths, commit SHAs, PR numbers, and test coun
 prose. If there is a blocking caveat (such as uncommitted work on `main`), add one
 short line below the block; otherwise end with the block.
 
-For a herdr destination, write `Hand-off from <from> to <to> via herdr (<agent>)` on
-the first line, and go on to step 5 after the block.
+For a herdr destination, go on to step 5 after the block, and make the first line
+`Hand-off from <from> to <to> via herdr (<agent>) in <repo path, relative to ~> (<YYYY-MM-DD>).`
 
 ### 5. Deliver to a herdr agent (herdr destination only)
 
