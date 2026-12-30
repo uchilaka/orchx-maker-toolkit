@@ -386,7 +386,8 @@ cmd_export() {
 # the vault, and an escape sequence would reach the terminal or an agent's
 # transcript, while an invisible or bidirectional character can hide text or
 # reorder a row. So control, format and line-separator characters become "?",
-# including the joiner in some emoji.
+# including the joiner in some emoji. No tab or newline is left after that, so the
+# filters join with a tab: @tsv would double a backslash in a name.
 JQ_CLEAN='def clean:
   if type == "string" then gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") else . end;'
 
@@ -416,7 +417,7 @@ ITEM_FIELDS_JQ="$JQ_CLEAN"'
         else empty end ),
     ( ($c.extra_fields // [])[] | [.name, (.content | stored_as)] )
   | select((.[0] | type) == "string")
-  | map(clean) | @tsv
+  | map(clean) | join("\t")
 '
 
 # What `items` keeps from `item list --output json`, which carries no values
@@ -424,8 +425,7 @@ ITEM_FIELDS_JQ="$JQ_CLEAN"'
 ITEM_LIST_JQ="$JQ_CLEAN"'
   .items[]
   | [$v, .item_type, .title, "pass://\(.share_id)/\(.id)"]
-  | map(clean)
-  | @tsv
+  | map(clean) | join("\t")
 '
 
 require_jq() {

@@ -58,6 +58,11 @@ const NOTE = { item: { content: { note: `${CANARY}-note`, content: 'Note' } } };
 // "unknown", never the content itself.
 const BARE = { item: { content: { content: { Custom: { sections: [{ section_fields: [{ name: 'S', content: `${CANARY}-s` }] }] } }, extra_fields: [{ name: 'K', content: `${CANARY}-k` }] } } };
 
+// A backslash must print as stored, or the name can't be copied into --fields.
+const SLASHED = 'CORP\\svc';
+const SLASHED_LISTING = { items: [{ id: 'i8', share_id: 's', title: SLASHED, item_type: 'login' }, { id: 'i7', share_id: 's', item_type: 'login' }] };
+const SLASHED_ITEM = { item: { content: { extra_fields: [{ name: SLASHED, content: { Text: `${CANARY}-b` } }] } } };
+
 // Titles and field names are set by whoever shares the vault: a tab or newline
 // could forge rows, an escape sequence would reach the terminal, and invisible
 // or bidirectional characters could reorder a row or hide text from a person.
@@ -70,8 +75,9 @@ const HOSTILE_ITEM = { item: { content: { content: { Custom: { sections: [{ sect
 // PASS_MODE picks a behaviour. Failures: `fail` (exit 1, canary on stderr),
 // `garbage` (a bare JSON string holding the canary, so the jq filter errors on
 // it), and `shape` (an item whose Login is a string, which jq's error message
-// quotes). Successes: `eat` (reads all of stdin first) and `hostile` (a listing
-// whose title carries control characters).
+// quotes). Successes: `eat` (reads all of stdin first), `hostile` (a listing
+// whose title carries control characters) and `slashed` (a listing with a
+// backslash in one title, and one title missing).
 const STUB = `#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -87,10 +93,11 @@ if mode == 'eat':
 if mode == 'shape':
   print(json.dumps({'items': '${CANARY}-shape', 'item': {'content': {'content': {'Login': '${CANARY}-shape'}}}})); sys.exit(0)
 if args[:2] == ['item', 'list']:
-  print(json.dumps(${JSON.stringify(HOSTILE_LISTING)} if mode == 'hostile' else ${JSON.stringify(LISTING)})); sys.exit(0)
+  listings = {'hostile': ${JSON.stringify(HOSTILE_LISTING)}, 'slashed': ${JSON.stringify(SLASHED_LISTING)}}
+  print(json.dumps(listings.get(mode, ${JSON.stringify(LISTING)}))); sys.exit(0)
 if args[:2] == ['item', 'view']:
   title = args[args.index('--item-title') + 1]
-  items = {'Deploy key': ${JSON.stringify(CUSTOM)}, 'Note': ${JSON.stringify(NOTE)}, 'Bare': ${JSON.stringify(BARE)}, 'Hostile': ${JSON.stringify(HOSTILE_ITEM)}}
+  items = {'Deploy key': ${JSON.stringify(CUSTOM)}, 'Note': ${JSON.stringify(NOTE)}, 'Bare': ${JSON.stringify(BARE)}, 'Hostile': ${JSON.stringify(HOSTILE_ITEM)}, 'Slashed': ${JSON.stringify(SLASHED_ITEM)}}
   print(json.dumps(items.get(title, ${JSON.stringify(ITEM)}))); sys.exit(0)
 sys.stderr.write('unexpected: ' + ' '.join(args) + '\\n'); sys.exit(2)
 `;
@@ -290,4 +297,11 @@ test('items refuses an allowlist entry pass-cli would read as an option', (t) =>
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /"--made-up-option" in .*vaults can't start with -/);
   assert.deepStrictEqual(s.passCalls(), []);
+});
+
+test('items prints a backslash in a name as stored, and a missing title as an empty column', (t) => {
+  const s = sandbox(t);
+  const list = s.run(['--vault', 'Work'], { PASS_MODE: 'slashed' });
+  assert.strictEqual(list.stdout, 'Work\tlogin\tCORP\\svc\tpass://s/i8\nWork\tlogin\t\tpass://s/i7\n');
+  assert.strictEqual(s.run(['--fields', 'Work/Slashed']).stdout, 'CORP\\svc\tText\n');
 });
