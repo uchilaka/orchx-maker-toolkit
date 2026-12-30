@@ -282,3 +282,11 @@ test('items --fields prints "unknown", not the content, for a field stored as a 
   noCanary(r);
   assert.strictEqual(r.stdout, 'S\tunknown\nK\tunknown\n');
 });
+
+test('items refuses an allowlist entry pass-cli would read as an option', (t) => {
+  const s = sandbox(t, { vaults: '--made-up-option\n' });
+  const r = s.run([]);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /"--made-up-option" in .*vaults can't start with -/);
+  assert.deepStrictEqual(s.passCalls(), []);
+});
