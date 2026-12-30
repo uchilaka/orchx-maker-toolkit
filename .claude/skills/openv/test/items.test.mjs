@@ -105,7 +105,7 @@ function sandbox(t, { vaults = 'Work\nPersonal\n' } = {}) {
     env: { HOME: root, PATH: `${bin}:/usr/bin:/bin:/opt/homebrew/bin`, OPENV_CONFIG_DIR: config, PASS_CALLS: calls, ...env },
   });
   const passCalls = () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-  return { run, passCalls };
+  return { root, config, run, passCalls };
 }
 
 // Calls are compared as argv arrays, so a name split into two arguments by a
@@ -251,4 +251,21 @@ test('items passes a vault or title with a space as one argument', (t) => {
   assert.strictEqual(s.run([]).status, 0);
   assert.strictEqual(s.run(['--fields', 'Client Work/Deploy key']).status, 0);
   assert.deepStrictEqual(s.passCalls(), [listCall('Client Work'), viewCall('Client Work', 'Deploy key')]);
+});
+
+test("items reads a project's allowlist instead of the global one", (t) => {
+  const s = sandbox(t);
+  assert.strictEqual(spawnSync('git', ['init', '-q', s.root]).status, 0);
+  const project = path.join(s.config, path.basename(s.root));
+  mkdirSync(project);
+  writeFileSync(path.join(project, 'vaults'), 'Narrow\n');
+  assert.strictEqual(s.run(['--vault', 'Work']).status, 1);
+  assert.strictEqual(s.run([]).status, 0);
+  assert.deepStrictEqual(s.passCalls(), [listCall('Narrow')]);
+});
+
+test('items skips comment lines and blank lines in the allowlist', (t) => {
+  const s = sandbox(t, { vaults: '# Secrets\n\n  Client Work  \n' });
+  assert.strictEqual(s.run([]).status, 0);
+  assert.deepStrictEqual(s.passCalls(), [listCall('Client Work')]);
 });
