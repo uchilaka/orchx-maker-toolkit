@@ -42,9 +42,8 @@ harness to use a tool that isn't there.
   target agent's kind decides `to`.
   - Run `herdr agent list` (JSON) and drop your own pane before counting: the entry whose
     `pane_id` equals `$HERDR_PANE_ID` (unset when you aren't running in herdr). If the
-    user named that pane, say so and ask for another. Only agents started with `herdr agent start` carry a
-    `name`; the rest are targeted by `pane_id` (such as `w1:p4`) and told apart by
-    `terminal_title`. Use the agent the user named. With exactly one agent, name it and
+    user named that pane, say so and ask for another. Some agents carry a
+    `name`; target the rest by `pane_id` (such as `w1:p4`). Use the agent the user named. With exactly one agent, name it and
     confirm. With several, list `pane_id` and `terminal_title` and ask which. With
     none, stop and ask the user to start one
     (`herdr agent start <name> --kind <kind> --pane <pane>`). Never start one yourself,
