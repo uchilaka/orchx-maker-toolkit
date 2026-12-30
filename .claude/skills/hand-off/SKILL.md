@@ -179,8 +179,11 @@ you're handing off. Only on a yes:
 2. Send it, quoting the substitution so the shell passes the text through unexpanded:
 
    ```bash
-   herdr agent prompt <agent> "$(cat <file>)" --wait --until working --timeout 15000
+   [ -s "<file>" ] && herdr agent prompt "<agent>" "$(cat "<file>")" --wait --until working --timeout 15000
    ```
+
+   The `-s` check stops a missing or empty file from pressing Enter in a live pane. If it
+   fails, the command exits 1 with no output and nothing was sent.
 
 3. Report the outcome in one line. Success prints the agent with
    `"agent_status":"working"` and exits 0. A failure prints
