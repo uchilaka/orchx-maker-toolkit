@@ -43,8 +43,8 @@ harness to use a tool that isn't there.
   - Run `herdr agent list` (JSON) and drop your own pane before counting: the entry whose
     `pane_id` equals `$HERDR_PANE_ID` (unset when you aren't running in herdr). If the
     user named that pane, say so and ask for another. Some agents carry a
-    `name`; target the rest by `pane_id` (such as `w1:p4`). Use the agent the user named. With exactly one agent, name it and
-    confirm. With several, list `pane_id` and `terminal_title` and ask which. With
+    `name`; target the rest by `pane_id` (such as `w1:p4`). Use the agent the user named. With exactly one left, use it
+    and say which; step 5 asks before anything is sent. With several, list `pane_id` and `terminal_title` and ask which. With
     none, stop and ask the user to start one
     (`herdr agent start <name> --kind <kind> --pane <pane>`). Never start one yourself,
     and never answer a prompt the agent is blocked on (such as a folder-trust check).
