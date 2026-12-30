@@ -9,8 +9,11 @@ export class PlaybookError extends Error {}
 
 // The keys each destination type needs. Object.keys doubles as the list of known
 // types, so adding a destination is one edit site, not two.
-const REQUIRED = { notion: ['parent', 'token_env'], folder: ['path'], manual: ['url'], gist: [] };
-const TYPES = Object.keys(REQUIRED);
+// artifact is deliberately here but not in REQUIRED beyond nothing: the page is
+// saved by the agent's artifact tool, so the config needs no credential of its own.
+export const ARTIFACT_KINDS = ['doc', 'slides', 'sheet', 'page'];
+export const REQUIRED = { notion: ['parent', 'token_env'], folder: ['path'], manual: ['url'], gist: [], artifact: [] };
+export const TYPES = Object.keys(REQUIRED);
 
 const defaults = () => ({
   // {repo} is the current checkout, {project} its main repo's folder name.
@@ -108,6 +111,14 @@ export function loadConfig(env) {
     // 'no' and 'false' are strings here, and a truthy string would quietly publish a secret gist.
     if (d.type === 'gist' && 'public' in d && typeof d.public !== 'boolean') {
       throw new PlaybookError(`${file}: destination "${name}" public must be true or false`);
+    }
+    if (d.type === 'artifact') {
+      if ('kind' in d && !ARTIFACT_KINDS.includes(d.kind)) {
+        throw new PlaybookError(`${file}: destination "${name}" kind must be one of ${ARTIFACT_KINDS.join(', ')}`);
+      }
+      if ('dir' in d && typeof d.dir !== 'string') {
+        throw new PlaybookError(`${file}: destination "${name}" dir must be a path, like ~/pages`);
+      }
     }
   }
   for (const [label, pattern] of Object.entries(config.private)) {

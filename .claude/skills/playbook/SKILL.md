@@ -18,10 +18,13 @@ flowchart LR
 
 The commands below are `node "${CLAUDE_SKILL_DIR}/scripts/playbook.mjs" <command>`, written here as `playbook`. Run them from the folder the work is about, since that decides which project they mean.
 
+The same file also has `setup` (add a destination) and `record` (bind a saved artifact). Prefer `setup` over hand-editing the config — see "Adding a destination".
+
 ## Requirements
 
 - `node` 20 or later.
 - `gh`, signed in, for gists (optional).
+- An agent with the artifact tool, for an `artifact` destination: a plain `node` run only prepares its page (optional).
 - `python3` and the `check-mermaid-artifact` skill, for diagrams in Notion (optional).
 - `zsh`, only when a token is set in its login shell (optional).
 
@@ -88,6 +91,8 @@ Publishing is optional, and it's outward-facing: **never pass `--commit` without
 3. Run `playbook publish <file> --to <name>` for the preview. Tell the user where it goes, who can see it, and whether it creates or replaces something — for Notion, name the page it lands under first (see **Where a Notion page lands**). Then ask.
 4. After the yes, run it again with `--commit` and give them the link. Ask them to look at it once, diagrams especially.
 
+An **artifact** destination ends `--commit` at a prepared page: the script renders the self-contained HTML and prints the exact save call, because only an agent with the artifact tool can reach the store. Make that save, then run the printed `playbook record` line with the returned id and URL — the record is what makes the next publish version the same page. Never claim the artifact is published between save and record.
+
 **Exit 3** means the published copy was edited since the last publish. Read those edits, offer to bring them into the draft, and use `--overwrite` only if the user says to drop them.
 
 **If a token is only set in the login shell**, run the command through `zsh -lic`, passing the file as an argument rather than quoting it into the script — `zsh -lic 'playbook publish "$1" --to blog' _ "$file"` (`_` becomes `$0`, `"$1"` the path). A path containing a `'` can't be interpolated inside `'…'` without breaking the quoting, so never build the string around it. Never print a token or ask for one in chat. If the user has their own publishing command or a rule about who may publish, that wins over this script. <!-- TODO(LAR-854): this login-shell fallback is quoting prose an agent must follow; moving it into the CLI (re-exec when the token env is unset) or deferring to the openv skill deletes this paragraph and its guard-test together. -->
@@ -132,6 +137,9 @@ destinations:
   substack:
     type: manual                                   # no API here: preview, copy, paste
     url: https://example.substack.com/publish/post
+  press:
+    type: artifact                                 # the agent's artifact tool saves it
+    kind: doc                                      # doc | slides | sheet | page
 ```
 
 | Type | Needs | Diagrams |
@@ -140,6 +148,18 @@ destinations:
 | `notion` | A connection that can read, insert and update content, added to the parent page | Exported to images by `check-mermaid-artifact`, source kept in a toggle |
 | `folder` | A folder | Left as mermaid |
 | `manual` | A person | Added as images by hand |
+| `artifact` | The agent's artifact tool (a plain `node` run only prepares the page) | Rendered in the page from a CDN the artifact store inlines |
+
+### Adding a destination
+
+Don't hand-edit the config; add the destination through the script so it validates first:
+
+```bash
+# where: project root | who: operator | secrets: none | does: appends a block to ~/.config/playbook/config.yml
+playbook setup press --type artifact --kind doc --note "readable pages for the team"
+```
+
+It takes the flags each type needs (`--parent`/`--token-env` for notion, `--path` for folder, `--url` for manual, `--kind`/`--dir` for artifact), refuses a name that exists, a token value passed as `--token-env`, a non-UUID Notion parent, empty or multi-line values, and a merge that wouldn't re-parse; every value lands in the file quoted, so a year stays a path. A gist destination is always written secret — making one public is a deliberate edit to the config, not a flag. It writes only after `config.yml.bak` exists, and publishes nothing by itself.
 
 What was published where is kept in `~/.claude/state/playbook/published.json`. If a published page is deleted, remove its entry so that the next publish creates a new one.
 

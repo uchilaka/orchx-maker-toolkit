@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { expand, PlaybookError } from './config.mjs';
 import { parse } from './document.mjs';
 import { fileName } from './library.mjs';
+import { renderArtifact } from './html.mjs';
 import * as notionPage from './notion.mjs';
 
 const hash = (text) => createHash('sha256').update(text.trim()).digest('hex');
@@ -107,7 +108,61 @@ const KINDS = {
   },
 
   manual: (d) => ({ about: `by hand at ${d.url}`, manual: true, notReady: () => null }),
+
+  // The artifact store is reachable through the agent's artifact tool, not from this
+  // CLI process. So the script prepares and the agent saves: prepare renders the
+  // self-contained page and writes it under dir (default: beside the draft); the
+  // printed call is pasteable (values arrive JSON-quoted), and `record` binds the id so
+  // the next publish versions the same artifact instead of orphaning a second page.
+  artifact: (d, { env }) => {
+    const out = (doc) => path.join(expand(d.dir ?? path.dirname(doc.file), env), fileName(doc.title).replace(/\.md$/, '') + '.html');
+    return {
+      about: 'private OpenRouter artifact page (an agent with the artifact tool saves it)',
+      recordable: true,
+      kind: d.kind ?? 'doc',
+      notReady: () => null,
+      // The HTML beside the draft may be someone else's file, and dir may point
+      // anywhere: the first publish creates with O_EXCL (a symlink, dangling
+      // included, fails instead of writing through it); only a recorded page is
+      // rewritten, and never through a link planted since — same guards folder uses.
+      foreign: (doc) => fs.lstatSync(out(doc), { throwIfNoEntry: false }) !== undefined,
+      prepare: (doc, last) => {
+        const target = out(doc);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const html = renderArtifact(doc);
+        if (last) {
+          if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+            throw new PlaybookError(target + ' is a link now. Nothing prepared through it.');
+          }
+          fs.writeFileSync(target, html);
+        } else {
+          try {
+            fs.writeFileSync(target, html, { flag: 'wx' });
+          } catch (e) {
+            if (e.code !== 'EEXIST') throw e;
+            throw new PlaybookError(target + ' is already there, and this skill did not write it. Nothing prepared.');
+          }
+        }
+        return target;
+      },
+    };
+  },
 };
+
+// Binds an id the agent got back from the artifact tool to this draft + destination,
+// so the next publish versions that page. Only recordable destinations take it;
+// the record keeps the same shape as the others (id, url, at).
+export function recordArtifact(file, dest, { id, url, env, print }) {
+  if (!dest.recordable) throw new PlaybookError(`destination "${dest.name}" is written by this script itself; nothing to record`);
+  if (!id || !url) throw new PlaybookError('record needs --id and --url, both from the artifact tool result');
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !/^https:\/\/[^\s"'\\]+$/.test(url)) {
+    throw new PlaybookError('--id is the single token and --url the https link exactly as the artifact tool returned them');
+  }
+  const key = `${dest.name}:${fs.realpathSync(file)}`;
+  saveRecord(env, key, { id, url, at: new Date().toISOString() });
+  print(`Recorded ${dest.name} page ${id}. A later publish to ${dest.name} versions it.`);
+  return 0;
+}
 
 export function destinations(config, ctx) {
   const all = { ...config.destinations };
@@ -164,7 +219,7 @@ export async function publish(file, dest, { commit, overwrite, env, print, text 
     print('A file with that name is already there, and this skill did not write it. Nothing published.');
     return 3;
   }
-  if (last && !overwrite) {
+  if (last && !overwrite && dest.read) {
     const now = hash(await dest.read(last));
     if (last.hash === undefined || now !== last.hash) {
       print(last.hash === undefined
@@ -174,7 +229,20 @@ export async function publish(file, dest, { commit, overwrite, env, print, text 
     }
   }
   if (!commit) {
-    print('Preview only. Pass --commit to publish.');
+    print(dest.prepare ? 'Preview only. Pass --commit to prepare the page for saving.' : 'Preview only. Pass --commit to publish.');
+    return 0;
+  }
+  if (dest.prepare) {
+    const page = dest.prepare(doc, last);
+    print('Prepared ' + page);
+    // JSON.stringify keeps the printed call copy-pasteable whatever the title holds,
+    // and a recorded id/url can't inject keys into the instruction the agent executes.
+    const args = ['file: ' + JSON.stringify(page), 'name: ' + JSON.stringify(fileName(doc.title).replace(/\.md$/, '')), 'title: ' + JSON.stringify(doc.title), 'kind: ' + JSON.stringify(dest.kind)];
+    if (last) args.push('artifact_id: ' + JSON.stringify(last.id) + '  (versions the recorded page)');
+    print('Save it with the artifact tool: artifacts save { ' + args.join(', ') + ' }');
+    print('Then record what comes back, so the next publish versions this page instead of orphaning it:');
+    print('  playbook record "' + doc.file + '" --to ' + dest.name + ' --id <artifact-id> --url <returned-url>');
+    if (last) print('Note: an artifact cannot be read back from here, so edits made outside this tool are not detected.');
     return 0;
   }
   const made = await dest.write(doc, last);
