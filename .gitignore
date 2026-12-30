@@ -43,6 +43,7 @@ coverage/
 !.claude/skills/link-refs-guard
 !.claude/skills/name-tab
 !.claude/skills/playbook
+!.claude/skills/cc-status-line
 
 # Local configuration files (dotenv)
 # Follows the dotenv convention: .env.<environment> holds shared defaults and is

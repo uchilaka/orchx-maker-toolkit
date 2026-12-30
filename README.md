@@ -22,6 +22,7 @@ The **OrchX Maker Toolkit** aims to provide a canonical, open-source distributio
 | Skill | Description | Documentation |
 | :--- | :--- | :--- |
 | `browse` | Claude Code: renders plans, reviews and other markdown artifacts in the browser with live reload. | [SKILL.md](./.claude/skills/browse/SKILL.md) |
+| `cc-status-line` | A one-row status line for Claude Code: context, rate limits and Remote Control, plus the backlog worker's run when there is one. | [Docs](./docs/cc-status-line.md) |
 | `finish-worktree` | Exits Git worktrees, prepares draft PRs, and applies templates. | [Docs](./docs/finish-worktree.md) |
 | `import-profile` | Syncs global preferences and memory from external profiles. | [Docs](./docs/import-profile.md) |
 | `llm-wikify` | Claude Code: scaffolds a Karpathy-style LLM-maintained wiki (sources, wiki, schema) in any repo. | [Docs](./docs/llm-wikify.md) |
@@ -138,7 +139,7 @@ This symlinks `.gemini/skills/*` into `.claude/skills/`, validates each one's fr
 then unmounts — `.claude/skills/` is left exactly as it started. Run `mise run mount:claude`
 / `mise run unmount:claude` directly if you want to inspect a mounted skill by hand.
 
-The repo-local Claude skills in `.claude/skills/` (`patch-my-hosts`, `llm-wikify`, `browser-test-assist`, `browse`, `check-mermaid-artifact`, `pr-triage`, `agentic-backlog-worker`)
+The repo-local Claude skills in `.claude/skills/` (`patch-my-hosts`, `llm-wikify`, `browser-test-assist`, `browse`, `check-mermaid-artifact`, `pr-triage`, `agentic-backlog-worker`, `cc-status-line`)
 can be installed for use from any project, as symlinks back to this checkout:
 
 ```sh
@@ -155,9 +156,10 @@ skipped. Uninstall removes them.
 
 A skill's `agents/*.md` files are always linked into `~/.claude/agents/` on install and unlinked
 on uninstall. A `statusLine` entry in `install/hooks.json` is applied behind the same prompt as
-hooks (today: `agentic-backlog-worker`, which is globally mounted but not in `marketplace.json`).
-It is set only when you have no status line of your own; otherwise yours is kept and the worker
-won't start until you point `statusLine` at the skill's `scripts/statusline.sh`.
+hooks (today: `cc-status-line`, which is globally mounted but not in `marketplace.json`).
+It is set only when you have no status line of your own; otherwise yours is kept, and
+`agentic-backlog-worker` won't start until you point `statusLine` at `cc-status-line`'s
+`scripts/statusline.sh`, which records the usage it reads.
 
 See `CLAUDE.md` for what install does to an existing copy, and why it links to the main
 checkout rather than a worktree.

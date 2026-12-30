@@ -497,3 +497,26 @@ test('statusLine: an aliased path is re-pointed to a quoted fragment, and a quot
     assert.match(run('install', '--with-hooks', 'delta').stdout, /kept yours/, foreign);
   }
 });
+
+// The status line moved from agentic-backlog-worker to cc-status-line, leaving a symlink. Run on
+// this checkout's real skills: a setting that names the old path must keep resolving, and
+// installing cc-status-line must take it over instead of reporting it as someone else's.
+test('statusLine: installing cc-status-line re-points a setting that names the old worker path', () => {
+  source = path.join(__dirname, '..');
+  const old = path.join(skills, 'agentic-backlog-worker', 'scripts', 'statusline.sh');
+  const now = path.join(skills, 'cc-status-line', 'scripts', 'statusline.sh');
+  assert.strictEqual(run('install', '--no-hooks', 'agentic-backlog-worker').status, 0);
+  assert.strictEqual(fs.realpathSync(old), fs.realpathSync(path.join(srcOf('cc-status-line'), 'scripts', 'statusline.sh')));
+  assert.ok(!path.isAbsolute(fs.readlinkSync(path.join(srcOf('agentic-backlog-worker'), 'scripts', 'statusline.sh'))),
+    'an absolute link would point every other checkout at this one');
+  writeSettings({ statusLine: { type: 'command', command: `"${old}"`, refreshInterval: 60, padding: 1 } });
+
+  const r = run('install', '--with-hooks', 'cc-status-line');
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /kept yours/);
+  assert.deepStrictEqual(readSettings().statusLine, { type: 'command', command: `"${now}"`, refreshInterval: 60, padding: 1 });
+
+  // The worker no longer owns the line, so removing it leaves the line alone.
+  assert.strictEqual(run('uninstall', 'agentic-backlog-worker').status, 0);
+  assert.strictEqual(readSettings().statusLine.command, `"${now}"`);
+});

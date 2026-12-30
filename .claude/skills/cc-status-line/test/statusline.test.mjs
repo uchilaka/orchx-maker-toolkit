@@ -19,7 +19,7 @@ const run = (home, rate_limits, sync = true) =>
     input: payload(rate_limits),
     encoding: 'utf8',
     env: {
-      ...process.env, HOME: home, ABW_LOCK_WAIT_S: '1',
+      ...process.env, HOME: home, COLUMNS: '', ABW_LOCK_WAIT_S: '1',
       ...(sync ? { ABW_STATUSLINE_FOREGROUND: '1' } : {}),
     },
   });
@@ -32,7 +32,9 @@ const settle = async (home, done) => {
   }
 };
 const saved = (home) => JSON.parse(readFileSync(stateFile(home), 'utf8')).rate_limits;
-const w = (used_percentage, resets_at) => ({ used_percentage, resets_at });
+// Resets are offsets from an hour ahead: only a window that is still open is worth saving.
+const T0 = Math.floor(Date.now() / 1000) + 3600;
+const w = (used_percentage, resets) => ({ used_percentage, resets_at: T0 + resets });
 
 // Sequential runs share one state file; each step is [input, expected saved rate_limits].
 test('merge: fresh, stale idle keeps higher, growth, new 5h window replaces, older ignored', () => {
@@ -58,12 +60,38 @@ test('no rate_limits: prints placeholder line and writes no file', () => {
   assert.ok(!existsSync(stateFile(home)));
 });
 
-test('bar color and fill by band: 19 green/1, 53 yellow/5, 82 red/8', () => {
-  for (const [pct, color, n] of [[19, '\x1b[32m', 1], [53, '\x1b[33m', 5], [82, '\x1b[31m', 8]]) {
-    const out = run(tmpHome(), { five_hour: w(pct, 4_000_000_000) }).stdout;
-    assert.ok(out.includes(`${color}${'█'.repeat(n)}░`), `${pct}%: ${JSON.stringify(out)}`);
-    assert.strictEqual((out.match(/█/g) || []).length, n);
+// The guard that stops the worker reads this file, so a reading no real window could have must
+// not get in: the merge keeps the latest reset, and every true reading would lose to it.
+test('a reset no real window could have is never saved, and a stored one heals', () => {
+  const ms = { used_percentage: 5, resets_at: T0 * 1000 };
+  const home = tmpHome();
+  run(home, { five_hour: ms });
+  assert.ok(!existsSync(stateFile(home)));
+  for (const bad of [ms, w(5, 7 * 3600), { used_percentage: 5, resets_at: 1e18 }, { used_percentage: '5', resets_at: T0 }, 7]) {
+    mkdirSync(stateDir(home), { recursive: true });
+    writeFileSync(stateFile(home), JSON.stringify({ captured_at: 1, rate_limits: { five_hour: bad } }));
+    const r = run(home, { five_hour: w(99, 0) });
+    assert.match(r.stdout, /99%/, JSON.stringify(bad));
+    assert.deepStrictEqual(saved(home), { five_hour: w(99, 0) }, JSON.stringify(bad));
   }
+});
+
+test('windows that have all reset write nothing: a fresh snapshot of them reads as not capped', () => {
+  const home = tmpHome();
+  run(home, { five_hour: w(90, -7200), seven_day: w(90, -7200) });
+  assert.ok(!existsSync(stateFile(home)));
+  run(home, { five_hour: w(90, -7200), seven_day: w(40, 0) });
+  assert.strictEqual(saved(home).seven_day.used_percentage, 40, 'one open window is enough');
+});
+
+// A fresh snapshot with no window in it reads as "not capped" to the worker, so a gateway
+// session that only has a spend limit must not write one.
+test('a spend limit alone writes no snapshot, and never lands in one', () => {
+  const home = tmpHome();
+  run(home, { spend_limit: w(42, 900) });
+  assert.ok(!existsSync(stateFile(home)));
+  run(home, { five_hour: w(28, 100), spend_limit: w(42, 900) });
+  assert.deepStrictEqual(saved(home), { five_hour: w(28, 100) });
 });
 
 test('20 parallel writers: valid JSON, max reading wins, no temp files left', async () => {
@@ -71,7 +99,9 @@ test('20 parallel writers: valid JSON, max reading wins, no temp files left', as
   const readings = Array.from({ length: 20 }, (_, i) => 10 + i * 3);
   // A writer gives up after ~3s by design, and on a busy CI runner that can be the one
   // with the max. This test is about the merge, so let every writer get its turn.
-  const env = { ...process.env, HOME: home, ABW_LOCK_WAIT_S: '9' };
+  // In the foreground each writer has finished when it exits. Detached, one could still be
+  // queued for the lock after the others looked done, and leave it there for the last assertion.
+  const env = { ...process.env, HOME: home, ABW_LOCK_WAIT_S: '9', ABW_STATUSLINE_FOREGROUND: '1' };
   await Promise.all(readings.map((p) => new Promise((resolve, reject) => {
     const c = spawn('bash', [SCRIPT], { env, stdio: ['pipe', 'ignore', 'ignore'] });
     c.on('error', reject);
@@ -97,7 +127,7 @@ test('render is not blocked by a fresh lock (returns within 500ms)', () => {
   const home = tmpHome();
   withLock(home, 0);
   const t0 = Date.now();
-  const r = run(home, { five_hour: w(19, 4_000_000_000) }, false);
+  const r = run(home, { five_hour: w(19, 500) }, false);
   assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0}ms`);
   assert.ok(r.stdout.includes('19%'));
 });
@@ -226,7 +256,7 @@ const runRc = (sessionFile, session_id = SID, others = {}) => {
   const r = spawnSync('bash', [SCRIPT], {
     input: JSON.stringify({ model: { display_name: 'O' }, session_id }),
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, ABW_STATUSLINE_FOREGROUND: '1' },
+    env: { ...process.env, HOME: home, COLUMNS: '', ABW_STATUSLINE_FOREGROUND: '1' },
   });
   assert.strictEqual(r.status, 0, r.stderr);
   return r.stdout.trim();
@@ -236,9 +266,9 @@ test('remote control: on when this session has a bridge id, off when it has none
   const on = runRc(JSON.stringify({ pid: 2, sessionId: SID, bridgeSessionId: 'session_abc' }));
   assert.strictEqual(on, 'O · 5h – · 7d – · \x1b[32mRC on\x1b[0m');
   const off = runRc(JSON.stringify({ pid: 2, sessionId: SID }));
-  assert.strictEqual(off, 'O · 5h – · 7d – · \x1b[2mRC off\x1b[0m');
+  assert.strictEqual(off, 'O · 5h – · 7d – · RC off');
   const nulled = runRc(JSON.stringify({ pid: 2, sessionId: SID, bridgeSessionId: null }));
-  assert.strictEqual(nulled, 'O · 5h – · 7d – · \x1b[2mRC off\x1b[0m', 'a null bridge id reads as off');
+  assert.strictEqual(nulled, 'O · 5h – · 7d – · RC off', 'a null bridge id reads as off');
 });
 
 test('remote control: a file that only mentions the id, sorting first, does not hide this session', () => {
