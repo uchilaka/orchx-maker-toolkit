@@ -398,6 +398,8 @@ JQ_CLEAN='def clean:
 # custom ones under .Custom.sections[].section_fields[] as {name, content:
 # {<Type>: value}}, extra fields the same way, and the note on every item. A
 # kind with no fields (a Note) may be a bare string.
+# TODO(LAR-872): same-named fields in two sections, and same-titled items, can't be
+# told apart.
 # TODO(LAR-582): test sparse items (null content/extra_fields) and missing jq.
 ITEM_FIELDS_JQ="$JQ_CLEAN"'
   def stored_as: if type == "object" then (keys[0] // "unknown") else "unknown" end;
@@ -465,6 +467,7 @@ cmd_items() {
   [ -z "$vault" ] || [ -z "$fields" ] || die "items: use --vault or --fields, not both"
   if [ -n "$fields" ]; then
     case "$fields" in */*) ;; *) die "items: --fields takes <vault>/<title>" ;; esac
+    # TODO(LAR-871): a vault with a slash in its name can't be reached here.
     vault="${fields%%/*}" title="${fields#*/}"
     [ -n "$vault" ] && plain_arg "$title" \
       || die "items: --fields takes <vault>/<title>, a one-line title not starting with -"
