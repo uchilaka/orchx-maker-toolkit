@@ -36,21 +36,27 @@ const HEAD = (title) => [
   '    th, td { border-color: #3d444d; } blockquote { border-color: #3d444d; color: #9198a1; }',
   '  }',
   '</style>',
-  '<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>',
-  '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js"></script>',
+  '<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>',
+  '<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.4/purify.min.js" integrity="sha384-eEu5CTj3qGvu9PdJuS+YlkNi7d2XxQROAFYOr59zgObtlcux1ae1Il3u7jvdCSWu" crossorigin="anonymous"></script>',
+  // Same pin and hash as browse/mermaid-loader.mjs ("one pin, so every page moves
+  // together"): preview and artifact must agree on how a diagram renders.
+  '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js" integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2" crossorigin="anonymous"></script>',
   '</head>',
 ].join('\n');
 
 const SCRIPT = [
   '  const md = document.getElementById(\'source\').value;',
   '  const content = document.getElementById(\'content\');',
-  '  if (typeof marked === \'undefined\') {',
-  '    // Scripts blocked: show the playbook as its markdown source, not a blank page.',
+  '  if (typeof marked === \'undefined\' || typeof DOMPurify === \'undefined\') {',
+  '    // Scripts blocked or untrusted: show the playbook as its markdown source.',
   '    const pre = document.createElement(\'pre\');',
   '    pre.textContent = md;',
   '    content.replaceChildren(pre);',
   '  } else {',
-  '    content.innerHTML = marked.parse(md);',
+  '    // marked passes raw HTML and javascript: links through by default, and an',
+  '    // artifact is a page that will be opened: sanitize the render, not just the',
+  '    // textarea. With DOMPurify absent the source view above is the fallback.',
+  '    content.innerHTML = DOMPurify.sanitize(marked.parse(md), { ADD_URI_SAFE: [], FORBID_TAGS: [\'style\'], FORBID_ATTR: [\'style\'] });',
   '    const blocks = [...document.querySelectorAll(\'pre > code.language-mermaid\')];',
   '    if (blocks.length && typeof mermaid !== \'undefined\') {',
   '      mermaid.initialize({ startOnLoad: false, theme: \'neutral\' });',
