@@ -71,6 +71,13 @@ const CASES = [
     'linear:\n  workspace: acme\n  teams: LAR\n',
     { trackers: { LAR: ACME_URL }, stop_max_blocks: 2 },
   ],
+  [
+    // Read as one key, `LAR, OPS`, which isn't a prefix, so nothing is flagged. Pinned so a
+    // change here is a choice: splitting it would start flagging both teams.
+    'a comma list written without brackets is one key, and dropped',
+    'linear:\n  workspace: acme\n  teams: LAR, OPS\n',
+    { trackers: {}, stop_max_blocks: 2 },
+  ],
   ['an empty team list', 'linear:\n  workspace: acme\n  teams: []\n', { trackers: {}, stop_max_blocks: 2 }],
   ['teams with no workspace are checked, with no link', 'linear:\n  teams: [LAR]\n', { trackers: { LAR: '' }, stop_max_blocks: 2 }],
   ['a workspace with no teams adds no prefix', 'linear:\n  workspace: acme\n', { trackers: {}, stop_max_blocks: 2 }],
