@@ -18,7 +18,8 @@
         "./.claude/skills/explain-diff",
         "./.claude/skills/spawn-tab",
         "./.claude/skills/name-tab",
-        "./.claude/skills/playbook"
+        "./.claude/skills/playbook",
+        "./.claude/skills/ux-explain-diff"
       ]
     },
     {

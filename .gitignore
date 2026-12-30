@@ -43,6 +43,7 @@ coverage/
 !.claude/skills/link-refs-guard
 !.claude/skills/name-tab
 !.claude/skills/playbook
+!.claude/skills/ux-explain-diff
 !.claude/skills/cc-status-line
 
 # Local configuration files (dotenv)

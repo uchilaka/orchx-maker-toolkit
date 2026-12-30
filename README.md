@@ -28,6 +28,7 @@ The **OrchX Maker Toolkit** aims to provide a canonical, open-source distributio
 | `llm-wikify` | Claude Code: scaffolds a Karpathy-style LLM-maintained wiki (sources, wiki, schema) in any repo. | [Docs](./docs/llm-wikify.md) |
 | `markdown-manager` | Enforces documentation standards and manages planning artifacts. | [Docs](./docs/markdown-manager.md) |
 | `playbook` | Claude Code: finds or writes a playbook from the session, then optionally publishes it to a gist, Notion or a blog. | [Docs](./docs/playbook.md) |
+| `ux-explain-diff` | Claude Code: shows what a pull request changes on screen, as before/after images with a slider, on the PR's Artifacts tab. | [Docs](./docs/ux-explain-diff.md) |
 | `publish-prep` | Checks skills, agents and scripts for secrets, personal paths, frontmatter and undeclared dependencies before they're shared, then proposes fixes for approval. | [Docs](./docs/publish-prep.md) |
 | `release` | Automates the version bump, changelog, build, and git release process, gated on `publish-prep`. | [Docs](./docs/release.md) |
 | `specialist` | Orchestrates expert code, architecture, security, design, and devops reviews. | [Docs](./docs/specialist.md) |

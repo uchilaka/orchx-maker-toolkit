@@ -1,0 +1,36 @@
+/* Inlined into every comparison page by lib/page.mjs. */
+:root{color-scheme:light dark;--paper:#f6f7f9;--ink:#18202c;--muted:#586374;--edge:#7b8696;--accent:#2446d3;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--paper:#0d1117;--ink:#e6edf3;--muted:#9ba7b4;--edge:#768390;--accent:#8fa5ff;--on:#0c1120}}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{max-width:960px;margin:auto}
+h1,h2,h3{line-height:1.25;margin:0}h1{font-size:28px}h2{font-size:21px;margin-top:44px}h3{font-size:17px;margin-top:28px}
+p{max-width:68ch;margin:8px 0 14px}.sub{color:var(--muted)}
+.cmp{max-width:var(--w);position:relative}
+figure{margin:0 0 12px}img{display:block;width:100%;height:auto}figcaption{font-size:14px;color:var(--muted)}
+.on .stage{position:relative;touch-action:pan-y;user-select:none}
+.on figure{margin:0}.on figcaption{display:none}
+.on .z{position:absolute;inset:0}
+.on[data-view=slider] .stage{cursor:ew-resize}
+.on[data-view=slider] .z{clip-path:inset(0 0 0 var(--at))}
+.hint{display:flex;justify-content:space-between;gap:12px;font-size:14px;margin-bottom:6px}.hint[hidden],.grip[hidden]{display:none}
+.hint span{color:var(--muted)}.used .hint span{visibility:hidden}
+.on:not([data-view=slider]) .hint,.on:not([data-view=slider]) .grip{display:none}
+.grip{position:absolute;top:0;bottom:0;left:var(--at);width:4px;margin-left:-2px;background:var(--accent);outline:1px solid var(--on)}
+.grip svg{position:absolute;top:50%;left:50%;width:40px;height:40px;padding:7px;transform:translate(-50%,-50%);border-radius:50%;background:var(--accent);color:var(--on);border:2px solid var(--on);box-shadow:0 1px 4px #0006}
+.short .grip svg{top:100%}.short .stage{margin-bottom:26px}
+.stage:hover .grip svg{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 35%,transparent)}
+.at0 .l,.at100 .r{opacity:.3}
+.on[data-view=slider]:has([type=range]:focus-visible) .grip svg{outline:3px solid var(--accent);outline-offset:3px}
+.on[data-view=slider] .rng{position:absolute;width:1px;min-width:0;height:1px;overflow:hidden;clip-path:inset(50%)}
+.on[data-view=overlay] .z{opacity:var(--at)}
+.on[data-view=both] .z{position:static;margin-top:12px}.on[data-view=both] figcaption{display:block}
+.on[data-view=both] .rng{visibility:hidden}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;margin-top:10px;font-size:14px}.ctl[hidden]{display:none}
+fieldset{display:flex;border:0;padding:0;margin:0}legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+fieldset label{position:relative;cursor:pointer}fieldset input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+fieldset span{display:block;padding:4px 12px;border:1px solid var(--edge);margin-left:-1px}
+fieldset input:checked+span{background:var(--accent);border-color:var(--accent);color:var(--on)}
+input:focus-visible,fieldset input:focus-visible+span{outline:3px solid var(--accent);outline-offset:2px}
+.rng{display:flex;gap:10px;align-items:center;flex:1;min-width:220px}.rng input{flex:1;min-width:80px;height:24px;accent-color:var(--accent)}
+:is(h1,h2,h3)+:is(.cmp,.one){margin-top:14px}
