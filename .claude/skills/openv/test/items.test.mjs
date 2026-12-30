@@ -33,7 +33,7 @@ const ITEM = {
       title: 'Stripe',
       note: `${CANARY}-note`,
       content: {
-        Login: { username: `${CANARY}-user`, email: '', password: `${CANARY}-password`, totp_uri: '', urls: [`https://${CANARY}.example`] },
+        Login: { username: `${CANARY}-user`, email: '', password: `${CANARY}-password`, totp_uri: '', urls: [`https://${CANARY}.example`], passkeys: [`${CANARY}-passkey`] },
       },
       extra_fields: [{ name: 'API_KEY', content: { Hidden: `${CANARY}-extra` } }],
     },
@@ -161,7 +161,8 @@ test('items --fields prints a login item\'s field names and types, never values'
   const r = s.run(['--fields', 'Work/Stripe']);
   assert.strictEqual(r.status, 0, r.stderr);
   noCanary(r);
-  // Empty login fields (email, totp_uri) are left out.
+  // Empty login fields (email, totp_uri) are left out, and so is a key openv
+  // doesn't know (passkeys).
   assert.strictEqual(r.stdout, 'note\tnote\nusername\tlogin\npassword\tlogin\nurls\tlogin\nAPI_KEY\tHidden\n');
   assert.deepStrictEqual(s.passCalls(), [viewCall('Work', 'Stripe')]);
 });
