@@ -22,10 +22,12 @@ The **OrchX Maker Toolkit** aims to provide a canonical, open-source distributio
 | Skill | Description | Documentation |
 | :--- | :--- | :--- |
 | `browse` | Claude Code: renders plans, reviews and other markdown artifacts in the browser with live reload. | [SKILL.md](./.claude/skills/browse/SKILL.md) |
+| `cc-status-line` | A one-row status line for Claude Code: context, rate limits and Remote Control, plus the backlog worker's run when there is one. | [Docs](./docs/cc-status-line.md) |
 | `finish-worktree` | Exits Git worktrees, prepares draft PRs, and applies templates. | [Docs](./docs/finish-worktree.md) |
 | `import-profile` | Syncs global preferences and memory from external profiles. | [Docs](./docs/import-profile.md) |
 | `llm-wikify` | Claude Code: scaffolds a Karpathy-style LLM-maintained wiki (sources, wiki, schema) in any repo. | [Docs](./docs/llm-wikify.md) |
 | `markdown-manager` | Enforces documentation standards and manages planning artifacts. | [Docs](./docs/markdown-manager.md) |
+| `playbook` | Claude Code: finds or writes a playbook from the session, then optionally publishes it to a gist, Notion or a blog. | [Docs](./docs/playbook.md) |
 | `publish-prep` | Checks skills, agents and scripts for secrets, personal paths, frontmatter and undeclared dependencies before they're shared, then proposes fixes for approval. | [Docs](./docs/publish-prep.md) |
 | `release` | Automates the version bump, changelog, build, and git release process, gated on `publish-prep`. | [Docs](./docs/release.md) |
 | `specialist` | Orchestrates expert code, architecture, security, design, and devops reviews. | [Docs](./docs/specialist.md) |
@@ -38,11 +40,13 @@ The **OrchX Maker Toolkit** aims to provide a canonical, open-source distributio
 <!-- TODO(LAR-371): `mise run bundle` also fires postinstall, so the ordering rationale below is not quite accurate. -->
 Requires Gemini CLI `>=0.37.0`. Tooling is managed via [mise](https://mise.jdx.dev/) and Homebrew. Run these in order — the second step depends on binaries the first one installs:
 ```bash
-mise run bundle   # Homebrew dependencies from the Brewfile: gemini-cli, gitleaks, git-crypt, … (dev-only casks: see docs/brewfile.md)
+mise run bundle   # Homebrew dependencies from the Brewfile: gitleaks, git-crypt, … (dev-only casks: see docs/brewfile.md)
 mise install      # pinned node/direnv, then the postinstall hook
 ```
 The `postinstall` hook runs two tasks, each of which can be re-run on its own:
-- `mise run install:extensions` installs the external Gemini CLI extensions this toolkit depends on *(or run `gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent` directly)*.
+- `mise run install:extensions` installs a pinned Gemini CLI from npm (`mise run install:gemini-cli`) unless you already have one that `mise run test` can use, then the external Gemini CLI extensions this toolkit depends on *(or run `gemini extensions install https://github.com/gemini-cli-extensions/ralph --auto-update --consent` directly)*.
+  - That Gemini CLI belongs to this repo's Node version, so `gemini` may be missing in a project that uses another one. To have it everywhere, also run `mise use -g npm:@google/gemini-cli`.
+  - Gemini CLI updates itself by default. `mise run test` warns when that moves it off the pinned version.
 - `mise run install:hooks` turns on the repo's shared git hooks (see below).
 
 ### Git Hooks
@@ -135,7 +139,7 @@ This symlinks `.gemini/skills/*` into `.claude/skills/`, validates each one's fr
 then unmounts — `.claude/skills/` is left exactly as it started. Run `mise run mount:claude`
 / `mise run unmount:claude` directly if you want to inspect a mounted skill by hand.
 
-The repo-local Claude skills in `.claude/skills/` (`patch-my-hosts`, `llm-wikify`, `browser-test-assist`, `browse`, `check-mermaid-artifact`, `pr-triage`, `agentic-backlog-worker`)
+The repo-local Claude skills in `.claude/skills/` (`patch-my-hosts`, `llm-wikify`, `browser-test-assist`, `browse`, `check-mermaid-artifact`, `pr-triage`, `agentic-backlog-worker`, `cc-status-line`)
 can be installed for use from any project, as symlinks back to this checkout:
 
 ```sh
@@ -152,9 +156,10 @@ skipped. Uninstall removes them.
 
 A skill's `agents/*.md` files are always linked into `~/.claude/agents/` on install and unlinked
 on uninstall. A `statusLine` entry in `install/hooks.json` is applied behind the same prompt as
-hooks (today: `agentic-backlog-worker`, which is globally mounted but not in `marketplace.json`).
-It is set only when you have no status line of your own; otherwise yours is kept and the worker
-won't start until you point `statusLine` at the skill's `scripts/statusline.sh`.
+hooks (today: `cc-status-line`, which is globally mounted but not in `marketplace.json`).
+It is set only when you have no status line of your own; otherwise yours is kept, and
+`agentic-backlog-worker` won't start until you point `statusLine` at `cc-status-line`'s
+`scripts/statusline.sh`, which records the usage it reads.
 
 See `CLAUDE.md` for what install does to an existing copy, and why it links to the main
 checkout rather than a worktree.

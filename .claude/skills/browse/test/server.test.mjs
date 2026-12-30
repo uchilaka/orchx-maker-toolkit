@@ -88,6 +88,19 @@ describe("server, directory mode", { timeout: 30_000 }, () => {
     });
   }
 
+  test("an .html file is served as-is with a CSP sandbox", async () => {
+    const r = await rawGet(srv.base, "/explain/page.html");
+    assert.equal(r.status, 200);
+    assert.equal(r.body, "<script>1</script>");
+    assert.equal(r.headers["content-security-policy"], "sandbox allow-scripts");
+  });
+
+  test("an .html path outside the root is still a 404", async () => {
+    const r = await rawGet(srv.base, "/..%2Fx.html");
+    assert.equal(r.status, 404);
+    assert.doesNotMatch(r.body, /SECRET/);
+  });
+
   test("saving a .md file pushes a reload over SSE", async () => {
     const got = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("no reload within 3s")), 3000);
@@ -121,5 +134,21 @@ describe("server, single-file mode", { timeout: 30_000 }, () => {
     const { status, body } = await rawGet(srv.base, "/");
     assert.equal(status, 200);
     assert.match(body, /Fix the thing/);
+  });
+});
+
+describe("server, single-file mode with an .html target", { timeout: 30_000 }, () => {
+  let tree, srv;
+  before(async () => {
+    tree = fixtureTree();
+    srv = await startServer(join(tree.plans, "explain", "page.html"));
+  });
+  after(() => srv.child.kill());
+
+  test("serves the page with a CSP sandbox", async () => {
+    const r = await rawGet(srv.base, "/");
+    assert.equal(r.status, 200);
+    assert.equal(r.body, "<script>1</script>");
+    assert.equal(r.headers["content-security-policy"], "sandbox allow-scripts");
   });
 });

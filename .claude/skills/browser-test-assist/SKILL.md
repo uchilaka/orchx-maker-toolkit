@@ -43,8 +43,20 @@ Run on first use, or whenever a tool call fails to launch the browser.
    Any FAIL → show the output and the fix. The expected registration is:
 
    ```bash
-   claude mcp add-json -s user chrome-devtools '{"type":"stdio","command":"npx","args":["-y","chrome-devtools-mcp@<pinned>","--userDataDir='"$HOME"'/.cache/chrome-devtools-mcp/test-profile","--workspace='"$HOME"'/browser-tests","--redactNetworkHeaders","--no-usage-statistics","--no-performance-crux","--viewport=1440x900","--screenshotFormat=webp","--screenshotMaxWidth=1400"],"env":{}}'
+   # Chrome for Testing, not your everyday Chrome: see the note below. A failed
+   # install stops the chain, so it never replaces a working registration.
+   CFT_BIN="$(npx -y @puppeteer/browsers@3.3.1 install 'chrome@159.0.8154.59' --path "$HOME/.cache/chrome-devtools-mcp/browsers" --format '{{path}}')" \
+     && [ -x "$CFT_BIN" ] \
+     && claude mcp add-json -s user chrome-devtools '{"type":"stdio","command":"npx","args":["-y","chrome-devtools-mcp@<pinned>","--executablePath='"$CFT_BIN"'","--userDataDir='"$HOME"'/.cache/chrome-devtools-mcp/test-profile","--workspace='"$HOME"'/browser-tests","--redactNetworkHeaders","--no-usage-statistics","--no-performance-crux","--viewport=1440x900","--screenshotFormat=webp","--screenshotMaxWidth=1400"],"env":{}}'
    ```
+
+   **Why Chrome for Testing:** macOS sends a link opened from the terminal to the default
+   browser's app, and to its oldest running instance. A test browser launched from
+   `Google Chrome.app` is one of those instances, so any test Chrome left running (a run
+   that never reached close-out, or a session that stays open for days) catches every link
+   you click. Chrome for Testing is a separate app (`com.google.chrome.for.testing`), so
+   macOS never routes a link to it. `check-setup.sh` fails when the MCP would launch the
+   default browser's app.
 
    MCP changes only load on a new Claude Code session. Say so if you changed anything.
 
@@ -58,8 +70,11 @@ Run on first use, or whenever a tool call fails to launch the browser.
    not be holding it. Hand the user this block:
 
    ```bash
-   # Open the test profile in a normal window, log in to the test accounts, then quit (⌘Q)
-   open -na "Google Chrome" --args --user-data-dir="$HOME/.cache/chrome-devtools-mcp/test-profile" --no-first-run
+   # Open the test profile in a normal window, log in to the test accounts, then quit (⌘Q).
+   # Reads the Chrome for Testing path from the MCP registration, so any shell works.
+   CFT_BIN="$(jq -r '.mcpServers["chrome-devtools"].args[] | select(startswith("--executablePath=")) | ltrimstr("--executablePath=")' ~/.claude.json)" \
+     && [ -x "$CFT_BIN" ] \
+     && open -na "${CFT_BIN%%.app/*}.app" --args --user-data-dir="$HOME/.cache/chrome-devtools-mcp/test-profile" --no-first-run
    ```
 
    Cookies persist in the profile, so this is a once-per-expiry chore, not per run.
@@ -136,12 +151,15 @@ scenario. Evidence is quoted, not paraphrased.
 
 ### 5. Close out
 
+<!-- TODO(LAR-749): step 2 explains the old Google Chrome.app setup; Setup already does. -->
+
 1. `close_page` on pages you opened.
 2. **Close the test browser:** `${CLAUDE_SKILL_DIR}/scripts/close-test-browser.sh`. Every
-   session ends this way, even a failed run. The test browser is the same app as the
-   user's own Chrome. While it stays open, macOS sends every link opened from the terminal
-   (`/browse` included) to it, because it is the older instance. The MCP relaunches it on
-   the next tool call. A `WARN` line means it didn't exit: pass that line on.
+   session ends this way, even a failed run. With Chrome for Testing a leftover browser
+   no longer catches terminal links, but it still holds the profile lock and memory. On a
+   setup that still launches `Google Chrome.app` it does catch them: macOS sends every
+   link opened from the terminal (`/browse` included) to the oldest instance. The MCP
+   relaunches it on the next tool call. A `WARN` line means it didn't exit: pass that line on.
    The `SessionEnd` hook `${CLAUDE_SKILL_DIR}/scripts/chrome-test-profile-cleanup.py` is the
    backstop for sessions that crash or end before this step: it stops this session's test
    Chrome and MCP server, and any orphaned ones. Register it in `~/.claude/settings.json`
@@ -155,6 +173,12 @@ scenario. Evidence is quoted, not paraphrased.
   flags, then re-register with the new pinned version and re-run
   `${CLAUDE_SKILL_DIR}/scripts/check-setup.sh`. The pin is deliberate: `@latest` pulls
   unreviewed code into a process that drives a browser.
+<!-- TODO(LAR-748): warn in check-setup.sh when CfT falls behind stable Chrome, and set a bump cadence. -->
+- **Bumping Chrome for Testing:** it doesn't update itself the way everyday Chrome does,
+  so it falls behind on security fixes until bumped. Re-run the Setup registration with
+  the new `chrome@<version>` (from `npx -y @puppeteer/browsers@<pinned> list` or the
+  Chrome for Testing dashboard), and bump the `@puppeteer/browsers` pin with the same
+  review as the MCP's: it chooses the binary every later session launches.
 - **Worth adopting when stable:** `--allowedUrlPattern` (Chrome 149+) to restrict the
   test browser to dev/staging origins. Left off for now because SSO redirects would need
   listing per project.
