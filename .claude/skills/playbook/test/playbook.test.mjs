@@ -595,7 +595,7 @@ test("setup adds a destination and keeps every other line", async () => {
   const text = fs.readFileSync(path.join(home, ".config/playbook/config.yml"), "utf8");
   assert.ok(text.startsWith("# my config\n"), "the leading comment survived");
   assert.ok(/lab:\n    type: folder/.test(text), "the old destination survived");
-  assert.ok(text.includes("  press:\n    type: artifact\n    kind: doc\n    # the artifact home"), text);
+  assert.ok(text.includes("  press:\n    type: artifact\n    kind: \"doc\"\n    # the artifact home"), text);
   assert.ok(fs.existsSync(path.join(home, ".config/playbook/config.yml.bak")), "the previous file was backed up");
   assert.match(out, /not ready until/);
 });
@@ -637,6 +637,8 @@ test("an artifact publish prepares the page and records nothing", async () => {
   const html = fs.readFileSync(page, "utf8");
   assert.ok(html.includes("cdnjs.cloudflare.com/ajax/libs/marked") && html.includes("mermaid"), "both renderers load from allowlisted CDNs");
   assert.ok(html.includes("flowchart LR"), "the diagram source rides along");
+  assert.ok(html.includes("DOMPurify.sanitize"), "the render is sanitized, not raw marked output");
+  assert.ok(html.includes('integrity="sha384-EOXBFmc3gx5mb'), "mermaid arrives at the single reviewed pin, integrity-checked");
   assert.equal((html.match(/<textarea/g) ?? []).length, 1, "exactly one textarea, so the source cannot break out");
   assert.match(out, /artifacts save \{[^}]*restart-the-shop/);
   assert.equal(fs.existsSync(path.join(home, ".claude/state/playbook/published.json")), false, "nothing recorded until the save is real");
@@ -673,4 +675,88 @@ test("record refuses a destination this script writes itself, and an incomplete 
   assert.match((await cli(["record", f, "--to", "blog", "--id", "x", "--url", "u"])).out, /written by this script itself/);
   configure(ART);
   assert.match((await cli(["record", f, "--to", "press", "--id", "x"])).out, /needs --id and --url/);
+});
+
+test("setup refuses a flag value holding a newline or a comment start", async () => {
+  configure("destinations:\n  a:\n    type: gist\n");
+  const sneaky = String.fromCharCode(10) + "  evil: 1";
+  assert.match((await cli(["setup", "x", "--type", "manual", "--url", "https://a.test/" + sneaky])).out, /one line/);
+  assert.match((await cli(["setup", "y", "--type", "folder", "--path", "~/p" + sneaky])).out, /one line/);
+  assert.match((await cli(["setup", "z", "--type", "notion", "--parent", "44031362-3069-80a8-ac4b-e68ebf446837", "--token-env", "A" + sneaky + "B"])).out, /one line/);
+  assert.match((await cli(["setup", "w", "--type", "folder", "--path", "~/a # tail"])).out, /one line/);
+  const text = fs.readFileSync(path.join(home, ".config/playbook/config.yml"), "utf8");
+  assert.ok(!text.includes("evil"), "the injected key never reached the file");
+  assert.equal((await cli(["destinations"])).status, 0, "the config still loads");
+});
+
+test("the textarea holds literal entity text double-escaped, so it survives one decode", async () => {
+  configure(ART);
+  const { status } = await publish(good("Entities", "heart: &lt;3 code, literal " + String.fromCharCode(38) + "amp; stays"), "press", "--commit");
+  assert.equal(status, 0);
+  const html = fs.readFileSync(path.join(root, "entities.html"), "utf8");
+  // The & replacement is what this asserts: without it the page holds "&lt;3" raw
+  // and the browser decodes it to "<3" the moment it parses the textarea.
+  assert.ok(html.includes("&amp;lt;3"), "an authored &lt; arrives as &amp;lt; in the page");
+  assert.ok(html.includes("&amp;amp; stays"), "an authored &amp; arrives as &amp;amp;");
+});
+
+test("setup creates the config file when there is none", async () => {
+  const { status } = await cli(["setup", "press", "--type", "artifact"]);
+  assert.equal(status, 0);
+  assert.ok(fs.existsSync(path.join(home, ".config/playbook/config.yml")));
+  assert.equal(fs.existsSync(path.join(home, ".config/playbook/config.yml.bak")), false, "nothing to back up yet");
+  assert.equal((await cli(["destinations"])).status, 0);
+});
+
+test("setup emits values quoted, so a year stays a path and never a key", async () => {
+  configure("destinations:\n  a:\n    type: gist\n");
+  assert.equal((await cli(["setup", "blog", "--type", "folder", "--path", "2026"])).status, 0);
+  const { status, out } = await cli(["destinations"]);
+  assert.equal(status, 0, out);
+  assert.ok(out.includes("blog"), "the numeric-looking path loads as a string");
+});
+
+test("setup writes a secret gist and refuses a public one", async () => {
+  assert.equal((await cli(["setup", "g", "--type", "gist"])).status, 0);
+  assert.ok(fs.readFileSync(path.join(home, ".config/playbook/config.yml"), "utf8").includes("public: false"));
+  assert.match((await cli(["setup", "h", "--type", "gist", "--public"])).out, /never creates a public gist/);
+});
+
+test("an artifact publish refuses to overwrite a page it did not write", async () => {
+  configure(ART);
+  write(path.join(root, "restart-the-shop.html"), "someone else\"s page");
+  const { status, out } = await publish(good(), "press", "--commit");
+  assert.equal(status, 3);
+  assert.match(out, /already there/);
+  assert.equal(fs.readFileSync(path.join(root, "restart-the-shop.html"), "utf8"), "someone else\"s page");
+});
+
+test("an artifact publish never writes through a symlink at the target", async () => {
+  configure(ART);
+  const escape = path.join(root, "escape.html");
+  fs.symlinkSync(escape, path.join(root, "restart-the-shop.html"));
+  const { status } = await publish(good(), "press", "--commit");
+  assert.equal(status, 3);
+  assert.ok(!fs.existsSync(escape), "the link target was never written");
+});
+
+test("the second publish rewrites the recorded page, not a stale one", async () => {
+  configure(ART);
+  const f = write(path.join(root, "restart.md"), good());
+  assert.equal((await cli(["publish", f, "--to", "press", "--commit"])).status, 0);
+  await cli(["record", f, "--to", "press", "--id", "art-9", "--url", "https://art.test/art-9"]);
+  fs.writeFileSync(f, good("Restart the shop") + String.fromCharCode(10) + "A new step." + String.fromCharCode(10));
+  // the draft changed but the record has no hash an artifact can compare: the prepared
+  // file must hold the new bytes, so the agent never saves stale HTML over the id.
+  const again = await cli(["publish", f, "--to", "press", "--commit"]);
+  assert.equal(again.status, 0);
+  assert.ok(fs.readFileSync(path.join(root, "restart-the-shop.html"), "utf8").includes("A new step"), "the page was re-rendered");
+});
+
+test("record names the unknown destination and refuses hostile id shapes", async () => {
+  configure(ART);
+  const f = write(path.join(root, "restart.md"), good());
+  assert.match((await cli(["record", f, "--to", "nope", "--id", "x", "--url", "https://art.test/x"])).out, /no destination "nope"/);
+  assert.equal((await cli(["record", f, "--to", "press", "--id", "a" + String.fromCharCode(34) + "b", "--url", "https://art.test/x"])).status, 2);
+  assert.equal((await cli(["record", f, "--to", "press", "--id", "art-1", "--url", "http://insecure.test/x"])).status, 2);
 });
