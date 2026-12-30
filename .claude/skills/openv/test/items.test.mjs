@@ -69,7 +69,7 @@ const STUB = `#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
 with open(os.environ['PASS_CALLS'], 'a') as f:
-  f.write(' '.join(args) + '\\n')
+  f.write(json.dumps(args) + '\\n')
 mode = os.environ.get('PASS_MODE', '')
 if mode == 'fail':
   sys.stderr.write('error near ${CANARY}-stderr\\n'); sys.exit(1)
@@ -102,9 +102,14 @@ function sandbox(t, { vaults = 'Work\nPersonal\n' } = {}) {
     cwd: root, encoding: 'utf8',
     env: { HOME: root, PATH: `${bin}:/usr/bin:/bin:/opt/homebrew/bin`, OPENV_CONFIG_DIR: config, PASS_CALLS: calls, ...env },
   });
-  const passCalls = () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []);
+  const passCalls = () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
   return { run, passCalls };
 }
+
+// Calls are compared as argv arrays, so a name split into two arguments by a
+// missing quote can't look the same as one passed whole.
+const listCall = (vault) => ['item', 'list', vault, '--output', 'json'];
+const viewCall = (vault, title) => ['item', 'view', '--vault-name', vault, '--item-title', title, '--output', 'json'];
 
 const noCanary = (r) => {
   assert.ok(!r.stdout.includes(CANARY), `stdout leaked: ${r.stdout}`);
@@ -121,14 +126,14 @@ test('items lists type, title and ID ref in every allowed vault, and nothing els
     'Work\tlogin\tStripe\tpass://s/i1', 'Work\tcustom\tDeploy key\tpass://s/i2',
     'Personal\tlogin\tStripe\tpass://s/i1', 'Personal\tcustom\tDeploy key\tpass://s/i2', '',
   ].join('\n'));
-  assert.deepStrictEqual(s.passCalls(), ['item list Work --output json', 'item list Personal --output json']);
+  assert.deepStrictEqual(s.passCalls(), [listCall('Work'), listCall('Personal')]);
 });
 
 test('items --vault lists one allowed vault, and refuses one outside the allowlist without calling pass-cli', (t) => {
   const s = sandbox(t);
   const r = s.run(['--vault', 'Personal']);
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.deepStrictEqual(s.passCalls(), ['item list Personal --output json']);
+  assert.deepStrictEqual(s.passCalls(), [listCall('Personal')]);
 
   const s2 = sandbox(t);
   const denied = s2.run(['--vault', 'Secrets']);
@@ -152,7 +157,7 @@ test('items --fields prints a login item\'s field names and types, never values'
   noCanary(r);
   // Empty login fields (email, totp_uri) are left out.
   assert.strictEqual(r.stdout, 'note\tnote\nusername\tlogin\npassword\tlogin\nurls\tlogin\nAPI_KEY\tHidden\n');
-  assert.deepStrictEqual(s.passCalls(), ['item view --vault-name Work --item-title Stripe --output json']);
+  assert.deepStrictEqual(s.passCalls(), [viewCall('Work', 'Stripe')]);
 });
 
 test('items --fields prints custom section fields by name and type', (t) => {
@@ -208,7 +213,7 @@ test('items refuses a vault that only partly matches the allowlist, without call
 test('items --fields keeps a title with a slash whole', (t) => {
   const s = sandbox(t);
   assert.strictEqual(s.run(['--fields', 'Work/a/b']).status, 0);
-  assert.deepStrictEqual(s.passCalls(), ['item view --vault-name Work --item-title a/b --output json']);
+  assert.deepStrictEqual(s.passCalls(), [viewCall('Work', 'a/b')]);
 });
 
 test('items --fields lists a Note whose content is a bare string', (t) => {
@@ -236,5 +241,12 @@ test('items lists every allowed vault even when pass-cli reads its input', (t) =
   const s = sandbox(t);
   const r = s.run([], { PASS_MODE: 'eat' });
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.deepStrictEqual(s.passCalls(), ['item list Work --output json', 'item list Personal --output json']);
+  assert.deepStrictEqual(s.passCalls(), [listCall('Work'), listCall('Personal')]);
+});
+
+test('items passes a vault or title with a space as one argument', (t) => {
+  const s = sandbox(t, { vaults: 'Client Work\n' });
+  assert.strictEqual(s.run([]).status, 0);
+  assert.strictEqual(s.run(['--fields', 'Client Work/Deploy key']).status, 0);
+  assert.deepStrictEqual(s.passCalls(), [listCall('Client Work'), viewCall('Client Work', 'Deploy key')]);
 });
