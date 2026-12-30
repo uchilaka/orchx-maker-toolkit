@@ -44,8 +44,10 @@ harness to use a tool that isn't there.
     `pane_id` equals `$HERDR_PANE_ID` (unset when you aren't running in herdr). If the
     user named that pane, say so and ask for another. Some agents carry a
     `name`; target the rest by `pane_id` (such as `w1:p4`). Use the agent the user named. With exactly one left, use it
-    and say which; step 5 asks before anything is sent. With several, list `pane_id` and `terminal_title` and ask which. With
-    none, stop and ask the user to start one
+    and say which; step 5 asks before anything is sent. With several, list `pane_id` and `terminal_title` and ask which.
+  - With none left, or if `herdr` is missing or the list fails, say so, ask which harness
+    is picking up, and carry on through step 4 without step 5. If the user wants
+    delivery, they can start an agent
     (`herdr agent start <name> --kind <kind> --pane <pane>`). Never start one yourself,
     and never answer a prompt the agent is blocked on (such as a folder-trust check).
   - Map its kind, the `agent` field in `herdr agent get <target>`: `claude` ->
@@ -171,5 +173,4 @@ Show the block first, then ask once: "Send this to `<agent>`?" Only on a yes:
    text may have arrived without starting a turn, so check with
    `herdr agent read <agent>` before sending again. Never send twice without looking.
 
-On a no, or if `herdr` isn't installed, stop after step 4: the block is still there to
-paste by hand.
+On a no, stop: the block is still there to paste by hand.
