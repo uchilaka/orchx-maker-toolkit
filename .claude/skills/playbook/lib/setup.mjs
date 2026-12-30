@@ -10,6 +10,8 @@ import path from 'node:path';
 import { ARTIFACT_KINDS, parseYaml, PlaybookError, REQUIRED, TYPES } from './config.mjs';
 
 const NAME = /^[a-z][a-z0-9-]{0,40}$/;
+// TODO(LAR-870): the per-type flag names live in three copies (here, cli.mjs
+// options, SKILL.md prose) and have already drifted once; collapse to one table.
 
 export const configPath = (env) => env.PLAYBOOK_CONFIG || path.join(env.HOME, '.config', 'playbook', 'config.yml');
 
