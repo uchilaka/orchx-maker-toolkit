@@ -32,8 +32,8 @@ export async function run(argv, ctx) {
       options: {
         scope: { type: 'string' }, to: { type: 'string' }, commit: { type: 'boolean' }, overwrite: { type: 'boolean' },
         type: { type: 'string' }, parent: { type: 'string' }, 'token-env': { type: 'string' }, path: { type: 'string' },
-        url: { type: 'string' }, note: { type: 'string' }, kind: { type: 'string' }, public: { type: 'boolean' },
-        id: { type: 'string' },
+        url: { type: 'string' }, note: { type: 'string' }, kind: { type: 'string' },
+        dir: { type: 'string' }, token_env: { type: 'string' }, public: { type: 'boolean' }, id: { type: 'string' },
       },
     });
     const config = loadConfig(env);
@@ -78,12 +78,13 @@ export async function run(argv, ctx) {
       }
       case 'setup': {
         if (!values.type) throw new PlaybookError('setup needs --type. See: playbook.mjs setup NAME --type T [flags]');
-        return setup(rest[0], { ...values, token_env: values['token-env'] }, { env, print });
+        return setup(rest[0], { ...values, token_env: values['token-env'] ?? values.token_env }, { env, print });
       }
       case 'record': {
         const f = file();
-        const dest = destinations(config, ctx).find((d) => d.name === values.to);
-        if (!dest) throw new PlaybookError(`no destination "${values.to ?? ''}". Known: ${destinations(config, ctx).map((d) => d.name).join(', ') || 'none'}`);
+        const known = destinations(config, ctx);
+        const dest = known.find((d) => d.name === values.to);
+        if (!dest) throw new PlaybookError(`no destination "${values.to ?? ''}". Known: ${known.map((d) => d.name).join(', ') || 'none'}`);
         return recordArtifact(f, dest, { id: values.id, url: values.url, env, print });
       }
       case 'publish': {

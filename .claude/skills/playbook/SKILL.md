@@ -159,7 +159,7 @@ Don't hand-edit the config; add the destination through the script so it validat
 playbook setup press --type artifact --kind doc --note "readable pages for the team"
 ```
 
-It takes the flags each type needs (`--parent`/`--token-env` for notion, `--path` for folder, `--url` for manual, `--kind`/`--dir` for artifact), refuses a name that exists, a token value passed as `--token-env`, a non-UUID Notion parent, and a merge that wouldn't re-parse. It writes only after `config.yml.bak` exists, and publishes nothing by itself.
+It takes the flags each type needs (`--parent`/`--token-env` for notion, `--path` for folder, `--url` for manual, `--kind`/`--dir` for artifact), refuses a name that exists, a token value passed as `--token-env`, a non-UUID Notion parent, empty or multi-line values, and a merge that wouldn't re-parse; every value lands in the file quoted, so a year stays a path. A gist destination is always written secret — making one public is a deliberate edit to the config, not a flag. It writes only after `config.yml.bak` exists, and publishes nothing by itself.
 
 What was published where is kept in `~/.claude/state/playbook/published.json`. If a published page is deleted, remove its entry so that the next publish creates a new one.
 

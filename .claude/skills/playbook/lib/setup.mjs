@@ -13,12 +13,31 @@ const NAME = /^[a-z][a-z0-9-]{0,40}$/;
 
 export const configPath = (env) => env.PLAYBOOK_CONFIG || path.join(env.HOME, '.config', 'playbook', 'config.yml');
 
+// Values that land in the YAML block: one line each, no comment start, never empty.
+// The parse check in setup() would catch a breakage this writes, but only after
+// the user typed it — and a half-line value (url: https://a\n evil: 1) parses fine
+// as a SIBLING key, poisoning loadConfig for every later playbook run. Verified
+// on this branch: the injected key made destinations error before any command ran.
+const SAFE_VALUE = /^[^\r\n#]*$/;
+const safe = (key, v) => {
+  if (v === undefined) return v;
+  if (typeof v !== 'string' || !SAFE_VALUE.test(v) || !v.trim()) {
+    throw new PlaybookError('--' + key + ' is one line, no "#", and not empty');
+  }
+  return v;
+};
+// Values are emitted quoted: JSON.stringify's escapes are exactly the subset
+// parseYaml's double-quoted scalar reads back, so "2026" stays a string and a
+// crafted value can never re-parse as another key or a number.
+const yaml = (key, v) => '    ' + key + ': ' + JSON.stringify(v);
+
 export function destinationBlock(name, type, o = {}) {
   if (!NAME.test(o.name ?? name ?? '')) {
     throw new PlaybookError('a destination name is lowercase letters, digits and hyphens, like "press"');
   }
-  if (!TYPES.includes(type)) throw new PlaybookError('--type is one of: ' + TYPES.join(', '));
   const flag = (key) => o[key] ?? o[key.replace(/_/g, '-')];
+  if (!TYPES.includes(type)) throw new PlaybookError('--type is one of: ' + TYPES.join(', '));
+  for (const key of ['parent', 'token_env', 'path', 'url', 'dir']) safe(key, flag(key));
   const missing = REQUIRED[type].filter((key) => !flag(key));
   if (missing.length) {
     throw new PlaybookError('a ' + type + ' destination needs ' + missing.map((k) => '--' + k.replace(/_/g, '-')).join(' and '));
@@ -29,20 +48,22 @@ export function destinationBlock(name, type, o = {}) {
   if (type === 'notion' && !/^[A-Z][A-Z0-9_]*$/.test(flag('token_env'))) {
     throw new PlaybookError('--token-env is the NAME of the variable holding the token, like NOTION_TOKEN — never the token itself');
   }
-  if (type === 'gist' && o.public !== undefined && o.public !== true && o.public !== 'true' && o.public !== false && o.public !== 'false') {
-    throw new PlaybookError('--public is a switch: give it or leave it');
-  }
+  // No --public flag by design: parseArgs booleans invert on "--public false"
+  // (verified in review), and a gist destination should only turn public when the
+  // user edits the file on purpose.
+  if (type === 'gist' && (o.public !== undefined)) throw new PlaybookError('setup never creates a public gist; add public: true to the config yourself when you mean it');
   const lines = ['  ' + name + ':', '    type: ' + type];
-  if (type === 'gist') lines.push('    public: ' + (o.public === true || o.public === 'true'));
-  if (type === 'notion') lines.push('    parent: ' + flag('parent'), '    token_env: ' + flag('token_env'));
-  if (type === 'folder') lines.push('    path: ' + flag('path'));
-  if (type === 'manual') lines.push('    url: ' + flag('url'));
+  if (type === 'gist') lines.push('    public: false');
+  if (type === 'notion') lines.push(yaml('parent', flag('parent')), yaml('token_env', flag('token_env')));
+  if (type === 'folder') lines.push(yaml('path', flag('path')));
+  if (type === 'manual') lines.push(yaml('url', flag('url')));
   if (type === 'artifact') {
     if (o.kind !== undefined) {
       if (!ARTIFACT_KINDS.includes(o.kind)) throw new PlaybookError('--kind is one of: ' + ARTIFACT_KINDS.join(', '));
-      lines.push('    kind: ' + o.kind);
+      lines.push(yaml('kind', o.kind));
     }
-    if (flag('path') !== undefined) lines.push('    dir: ' + flag('path'));
+    const dir = flag('dir') ?? flag('path');
+    if (dir !== undefined) lines.push(yaml('dir', dir));
   }
   if (o.note) {
     if (/[\r\n#]/.test(o.note)) throw new PlaybookError('--note is one line with no "#" in it');
@@ -57,7 +78,7 @@ export function destinationBlock(name, type, o = {}) {
 export function insertDestination(text, block) {
   const withNl = text.endsWith('\n') ? text : text + '\n';
   const lines = withNl.split('\n');
-  const at = lines.findIndex((l) => /^destinations:\s*$/i.test(l));
+  const at = lines.findIndex((l) => /^destinations:\s*(#.*)?$/i.test(l));
   if (at < 0) {
     const trimmed = withNl.replace(/\s+$/, '');
     return (trimmed ? trimmed + '\n\n' : '') + 'destinations:\n' + block + '\n';
