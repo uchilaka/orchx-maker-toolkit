@@ -54,6 +54,10 @@ const CUSTOM = {
 // A Note item whose content is a bare string, as serde writes a unit variant.
 const NOTE = { item: { content: { note: `${CANARY}-note`, content: 'Note' } } };
 
+// Fields whose content isn't the usual {<Type>: value}: the type must print as
+// "unknown", never the content itself.
+const BARE = { item: { content: { content: { Custom: { sections: [{ section_fields: [{ name: 'S', content: `${CANARY}-s` }] }] } }, extra_fields: [{ name: 'K', content: `${CANARY}-k` }] } } };
+
 // Titles and field names are set by whoever shares the vault: a tab or newline
 // could forge rows, and an escape sequence would reach the terminal.
 const HOSTILE = 'a\tb\nWork\tlogin\tFake\tpass://s/zz\u001b]52;c;Zm9v\u0007';
@@ -85,7 +89,7 @@ if args[:2] == ['item', 'list']:
   print(json.dumps(${JSON.stringify(HOSTILE_LISTING)} if mode == 'hostile' else ${JSON.stringify(LISTING)})); sys.exit(0)
 if args[:2] == ['item', 'view']:
   title = args[args.index('--item-title') + 1]
-  items = {'Deploy key': ${JSON.stringify(CUSTOM)}, 'Note': ${JSON.stringify(NOTE)}, 'Hostile': ${JSON.stringify(HOSTILE_ITEM)}}
+  items = {'Deploy key': ${JSON.stringify(CUSTOM)}, 'Note': ${JSON.stringify(NOTE)}, 'Bare': ${JSON.stringify(BARE)}, 'Hostile': ${JSON.stringify(HOSTILE_ITEM)}}
   print(json.dumps(items.get(title, ${JSON.stringify(ITEM)}))); sys.exit(0)
 sys.stderr.write('unexpected: ' + ' '.join(args) + '\\n'); sys.exit(2)
 `;
@@ -268,4 +272,12 @@ test('items skips comment lines and blank lines in the allowlist', (t) => {
   const s = sandbox(t, { vaults: '# Secrets\n\n  Client Work  \n' });
   assert.strictEqual(s.run([]).status, 0);
   assert.deepStrictEqual(s.passCalls(), [listCall('Client Work')]);
+});
+
+test('items --fields prints "unknown", not the content, for a field stored as a bare string', (t) => {
+  const s = sandbox(t);
+  const r = s.run(['--fields', 'Work/Bare']);
+  assert.strictEqual(r.status, 0, r.stderr);
+  noCanary(r);
+  assert.strictEqual(r.stdout, 'S\tunknown\nK\tunknown\n');
 });
