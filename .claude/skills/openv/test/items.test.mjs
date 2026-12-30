@@ -62,9 +62,11 @@ const HOSTILE_ITEM = { item: { content: { content: { Custom: { sections: [{ sect
 
 // Mimics `pass-cli item list <vault> --output json` and
 // `pass-cli item view --vault-name V --item-title T --output json`.
-// PASS_MODE picks a failure: `fail` (exit 1, canary on stderr), `garbage`
-// (a bare JSON string holding the canary, so the jq filter errors on it), or
-// `shape` (an item whose Login is a string, which jq's error message quotes).
+// PASS_MODE picks a behaviour. Failures: `fail` (exit 1, canary on stderr),
+// `garbage` (a bare JSON string holding the canary, so the jq filter errors on
+// it), and `shape` (an item whose Login is a string, which jq's error message
+// quotes). Successes: `eat` (reads all of stdin first) and `hostile` (a listing
+// whose title carries control characters).
 const STUB = `#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
