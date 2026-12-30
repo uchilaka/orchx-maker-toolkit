@@ -24,7 +24,7 @@
 // git allows `$(...)` in branch names, so a caller that typed one into a command line
 // would run it. The branch only ever arrives as JSON on stdin, or from git itself.
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const KEY = '([A-Za-z][A-Za-z0-9]{1,9})-(\\d+)';
@@ -113,4 +113,15 @@ async function main(argv) {
   if (found) process.stdout.write(`${found}\n`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));
+// Run as a CLI only when this file is the entry point. node resolves symlinks in
+// import.meta.url but not in argv[1], and the skills are mounted into ~/.claude/skills by
+// symlink, so compare real paths: a plain === never matched there and printed nothing.
+const isEntryPoint = () => {
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false; // no argv[1], e.g. imported from `node -e`
+  }
+};
+
+if (isEntryPoint()) await main(process.argv.slice(2));
