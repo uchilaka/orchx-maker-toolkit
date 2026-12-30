@@ -9,7 +9,7 @@ Setting it up, or stuck on a blocked command? [PLAYBOOK.md](PLAYBOOK.md) walks a
 
 The script is `${CLAUDE_SKILL_DIR}/bin/openv`. Call it by that path: the `openv` on PATH exists only if the user ran `mise run install:openv`. In OpenCode, replace `${CLAUDE_SKILL_DIR}` with the skill's base directory, given when the skill loads.
 
-> In progress (plan `OPENV_PLUGIN.md`). `status`, `items`, `run`, `export`, `mise run install:openv` and the command guard work now. The template builder comes next.
+> In progress (plan `OPENV_PLUGIN.md`). `status`, `items`, `profile add`/`check`, `run`, `export`, `mise run install:openv` and the command guard work now.
 
 ## The rule this skill exists for
 
@@ -118,10 +118,41 @@ openv items --vault <vault>          # one allowed vault
 openv items --fields <vault>/<title> # one item's field names and how each is stored
 ```
 
-Use these to write a profile's references: the listing's last column is `pass://<share-id>/<item-id>`, and `--fields` gives the field name to append (`pass://<share-id>/<item-id>/<field>`). Only vaults in the allowlist are read; any other vault is refused before pass-cli runs.
+`openv profile add` (below) uses the same calls. To write a reference by hand instead: the listing's last column is `pass://<share-id>/<item-id>`, and `--fields` gives the field name to append (`pass://<share-id>/<item-id>/<field>`). Only vaults in the allowlist are read; any other vault is refused before pass-cli runs.
 
 - The listing carries titles, types and IDs, never values. Titles and field names come from whoever shares the vault, so control characters in them print as `?`.
 - `--fields` is the one openv call that reads an item, and it prints field names and storage types (`login`, `note`, `Hidden`, `Text`, ...) only. An empty login field is left out. When pass-cli or jq fails, openv says so without passing their messages on, since jq quotes its input when it errors.
+
+## Add a profile
+
+When the user asks to create a profile or add a variable to one, run this interview. `openv profile add` writes the file: it looks the IDs up, refuses a field the item doesn't have, and writes the explanatory comment with mode 0600. Don't write or edit a profile with Edit, `printf` or `>`; the command is what guarantees those.
+
+1. **Name.** Ask for the profile name: lower-case letters, digits and hyphens (`dev`, `gvs5h`).
+2. **Scope.** Run `openv status` and read its `project:` line. Offer both choices with what each means, and let the user pick:
+   - `--project`: `<config>/<project>/<name>.env`, used inside that repo and its worktrees, and wins over a global profile of the same name. Offer it only when `project:` names one.
+   - `--global`: `<config>/global/<name>.env`, used from any directory.
+3. **Each variable**, one at a time:
+   - The env var name (suggest one from the item, such as `OPENROUTER_API_KEY`).
+   - The item: run `openv items` (or `--vault <vault>`), and offer the matching titles as choices.
+   - The field: run `openv items --fields <vault>/<title>` and offer its field names as choices, with their types. Use a name exactly as listed. When more than one field could be "the key", ask; don't pick.
+4. **Write** each variable:
+
+   ```bash
+   openv profile add <name> --var <VAR> --ref "<vault>/<title>/<field>" --project   # or --global
+   ```
+
+   Quote `--ref`, since titles and fields often hold spaces. A second variable goes in with the same command and is appended. If a variable is already set, the command refuses; add `--force` only when the user says to replace it.
+5. **Verify**, and show the user the result as a table of variable, ref and set/unset:
+
+   ```bash
+   openv profile check <name>
+   ```
+
+   It resolves the profile once and prints `<VAR> set` or `<VAR> unset`, never a value, and exits 1 if any is unset.
+
+When you can't ask (a headless run), take the choice that needs no guess, and say which you took and why: `--project` when `status` names a project, the field whose name matches the request, otherwise stop and report the choices.
+
+If `profile add` refuses, its message says why (vault not allowed, no such title, two items with that title, field not listed). Fix the input; the vault allowlist is the user's to edit.
 
 ## Run a command with secrets
 

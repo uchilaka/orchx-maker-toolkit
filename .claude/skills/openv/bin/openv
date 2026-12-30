@@ -18,7 +18,7 @@
 # same name.
 set -euo pipefail
 
-OPENV_VERSION="0.4.0" # 0.1.0 skeleton; 0.2.0 status (S3); 0.3.0 run + export (S5); 0.4.0 items (S4)
+OPENV_VERSION="0.5.0" # 0.1.0 skeleton; 0.2.0 status (S3); 0.3.0 run + export (S5); 0.4.0 items (S4); 0.5.0 profile (S9)
 CONFIG_DIR="${OPENV_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/openv}"
 LINK_PATH="${OPENV_LINK_PATH:-$HOME/.local/bin/openv}"
 
@@ -32,6 +32,9 @@ Commands:
   export <env>                    Print export lines for eval (terminal only, not agents)
   items [--vault V]               Vault, type, title and pass:// ref of allowed items
   items --fields <vault>/<title>  One item's field names and types, never values
+  profile add <name> --var <VAR> --ref <vault>/<title>/<field> (--project|--global) [--force]
+                                  Add a pass:// reference by IDs to a profile, never reading a value
+  profile check <name>            Resolve the profile and print set/unset per variable, never values
   version                         Print the version
 USAGE
 }
@@ -237,8 +240,24 @@ cmd_status() {
   fi
 }
 
+# One profile as `status` shows it: refs in full, literals as (literal), and
+# the warnings `export` would act on. `profile add` ends with the same view.
+print_profile() {
+  local env="$1" scope="$2" path="$3" var kind ref warning line
+  echo "  $env  [$scope]  $path"
+  while IFS=$'\t' read -r var kind ref; do
+    warning="$(var_warning "$var" "$kind")"
+    case "$kind" in
+      ref) line="    $var -> $ref" ;;
+      ignored) line="    $var  ! ignored: $warning"; warning="" ;;
+      *) line="    $var = (literal)" ;;
+    esac
+    echo "$line${warning:+  ! $warning}"
+  done < <(profile_vars "$path")
+}
+
 status_text() {
-  local project="$1" vfile="$2" profiles="$3" login="$4" link="$5" env scope path var kind ref warning line
+  local project="$1" vfile="$2" profiles="$3" login="$4" link="$5" env scope path
   echo "config:   $CONFIG_DIR"
   echo "project:  ${project:-(none: not in a git repo, global profiles only)}"
   if [ "$project" = global ]; then
@@ -254,16 +273,7 @@ status_text() {
   else
     echo "profiles:"
     while IFS=$'\t' read -r env scope path; do
-      echo "  $env  [$scope]  $path"
-      while IFS=$'\t' read -r var kind ref; do
-        warning="$(var_warning "$var" "$kind")"
-        case "$kind" in
-          ref) line="    $var -> $ref" ;;
-          ignored) line="    $var  ! ignored: $warning"; warning="" ;;
-          *) line="    $var = (literal)" ;;
-        esac
-        echo "$line${warning:+  ! $warning}"
-      done < <(profile_vars "$path")
+      print_profile "$env" "$scope" "$path"
     done <<<"$profiles"
   fi
   local pass jq
@@ -478,17 +488,240 @@ cmd_items() {
   require_pass_cli; require_jq
 
   if [ -n "$fields" ]; then
-    pass-cli item view --vault-name "$vault" --item-title "$title" --output json </dev/null 2>/dev/null \
-      | jq -r "$ITEM_FIELDS_JQ" 2>/dev/null \
+    item_fields "$vault" "$title" \
       || die "couldn't read the fields of \"$title\" in \"$vault\" (logged in? try 'openv status --check')"
     return 0
   fi
   local v
   while IFS= read -r v; do
-    pass-cli item list "$v" --output json </dev/null 2>/dev/null \
-      | jq -r --arg v "$v" "$ITEM_LIST_JQ" 2>/dev/null \
-      || die "couldn't list vault \"$v\" (logged in? try 'openv status --check')"
+    vault_items "$v" || die "couldn't list vault \"$v\" (logged in? try 'openv status --check')"
   done <<<"$allowed"
+}
+
+# `items` rows for one vault. Values-free (S1). Shared with `profile add`, so the
+# builder reads Proton Pass through exactly the calls `items` makes.
+vault_items() {
+  pass-cli item list "$1" --output json </dev/null 2>/dev/null \
+    | jq -r --arg v "$1" "$ITEM_LIST_JQ" 2>/dev/null
+}
+
+# `items --fields` rows for one item: names and types, through the allowlist.
+item_fields() {
+  pass-cli item view --vault-name "$1" --item-title "$2" --output json </dev/null 2>/dev/null \
+    | jq -r "$ITEM_FIELDS_JQ" 2>/dev/null
+}
+
+# --- profile --------------------------------------------------------------------
+
+# The profile builder (S9). openv writes the file itself, rather than leaving it
+# to an agent's Edit tool, so the things a hand-written profile gets wrong are
+# guarded in one place: IDs instead of names, a field that exists, mode 0600, no
+# `export ` prefix.
+#
+# One --var/--ref pair per call: the interview adds variables one at a time, and
+# a profile that already exists gets the new variable appended. --force is only
+# for replacing a variable the profile already sets, so a typo can't silently
+# repoint a working reference. Scope has no default, because the right one
+# depends on the cwd, and a profile in the wrong scope is either invisible or
+# shadows another (a project profile wins over a global one).
+PROFILE_ADD_USAGE='Usage: openv profile add <name> --var <VAR> --ref <vault>/<title>/<field> (--project|--global) [--force]'
+
+cmd_profile() {
+  local sub="${1:-}"
+  [ $# -gt 0 ] && shift
+  case "$sub" in
+    add) profile_add "$@" ;;
+    check) profile_check "$@" ;;
+    *)
+      echo "$PROFILE_ADD_USAGE" >&2
+      echo "       openv profile check <name>" >&2
+      exit 64
+      ;;
+  esac
+}
+
+# A share or item ID as pass-cli prints them (base64url, maybe padded). Anything
+# else (a slash, a space, a newline) could change what the written line means,
+# and the listing comes from whoever shares the vault.
+plain_id() {
+  case "$1" in '' | *[!A-Za-z0-9_=+-]*) return 1 ;; esac
+}
+
+profile_add() {
+  local name="" var="" ref="" scope="" force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --var | --ref)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "profile add: $1 needs a value"
+        if [ "$1" = --var ]; then var="$2"; else ref="$2"; fi
+        shift ;;
+      --project | --global)
+        [ -z "$scope" ] || [ "$scope" = "${1#--}" ] || die "profile add: use --project or --global, not both"
+        scope="${1#--}" ;;
+      --force) force=1 ;;
+      -*) die "profile add: unknown option $1" ;;
+      *) [ -z "$name" ] || die "profile add: one profile name only"; name="$1" ;;
+    esac
+    shift
+  done
+  if [ -z "$name" ] || [ -z "$var" ] || [ -z "$ref" ] || [ -z "$scope" ]; then
+    echo "$PROFILE_ADD_USAGE" >&2
+    exit 64
+  fi
+
+  # Lower case, digits and hyphens, not starting with a hyphen (it would read as
+  # an option after `openv run`). Narrower than resolve_profile accepts, on
+  # purpose: a new name becomes both a file name and something typed in a shell.
+  case "$name" in -* | *[!a-z0-9-]*) die "profile name must be lower-case letters, digits and hyphens: $name" ;; esac
+  case "$var" in
+    [0-9]* | *[!A-Za-z0-9_]*) die "variable name must be letters, digits and _, not starting with a digit: $var" ;;
+  esac
+  if unsafe_name "$var"; then
+    die "refusing $var: it changes how a shell or the loader starts, so export would refuse the profile"
+  fi
+
+  # <vault>/<title>/<field>: the vault runs to the first slash and the field
+  # from the last, so a title may hold a slash (items --fields keeps it whole).
+  local vault title field
+  case "$ref" in */*/*) ;; *) die "profile add: --ref takes <vault>/<title>/<field>" ;; esac
+  vault="${ref%%/*}" field="${ref##*/}" title="${ref#*/}"
+  title="${title%/*}"
+  if [ -z "$vault" ] || [ -z "$field" ] || ! plain_arg "$title"; then
+    die "profile add: --ref takes <vault>/<title>/<field>, with a one-line title not starting with -"
+  fi
+  case "$field" in *[[:cntrl:]]*) die "profile add: the field name has a control character" ;; esac
+
+  local project dir file
+  project="$(project_name)"
+  if [ "$scope" = project ]; then
+    [ -n "$project" ] || die "profile add: --project needs a git repo; use --global outside one"
+    [ "$project" != global ] || die "profile add: a project named \"global\" would write into the global scope; use --global"
+    dir="$CONFIG_DIR/$project"
+  else
+    dir="$CONFIG_DIR/global"
+  fi
+  file="$dir/$name.env"
+
+  # Before any pass-cli call, so a duplicate fails fast and offline.
+  local existing=0 k _
+  if [ -f "$file" ]; then
+    existing=1
+    while IFS=$'\t' read -r k _; do
+      if [ "$k" = "$var" ] && [ "$force" -ne 1 ]; then
+        die "$var is already set in $file; pass --force to replace it"
+      fi
+    done < <(profile_vars "$file")
+  fi
+
+  local vfile allowed
+  vfile="$(vaults_file "$project")"
+  allowed="$(read_list "$vfile")"
+  [ -n "$allowed" ] || die "no vaults allowed: list vault names in ${vfile:-$CONFIG_DIR/vaults}, one per line"
+  is_allowed "$vault" "$allowed" || die "vault \"$vault\" isn't in the vault allowlist (${vfile})"
+  require_pass_cli
+  require_jq
+
+  # Title to IDs, from the values-free listing. Exactly one match, because the
+  # field lookup below goes by title and must read the same item.
+  local rows matches=0 t r item_ref=""
+  rows="$(vault_items "$vault")" || die "couldn't list vault \"$vault\" (logged in? try 'openv status --check')"
+  while IFS=$'\t' read -r _ _ t r; do
+    [ "$t" = "$title" ] || continue
+    matches=$((matches + 1))
+    item_ref="$r"
+  done <<<"$rows"
+  [ "$matches" -gt 0 ] || die "no item titled \"$title\" in vault \"$vault\" (see: openv items --vault \"$vault\")"
+  [ "$matches" -eq 1 ] || die "$matches items are titled \"$title\" in vault \"$vault\"; rename one so the reference is unambiguous"
+  local ids share_id item_id
+  ids="${item_ref#pass://}"
+  share_id="${ids%%/*}" item_id="${ids#*/}"
+  case "$item_ref" in pass://*/*) ;; *) share_id="" ;; esac
+  if ! plain_id "$share_id" || ! plain_id "$item_id"; then
+    die "pass-cli listed an ID for \"$title\" that openv won't write into a profile"
+  fi
+
+  # The field must be one `items --fields` lists, so a guessed name fails here
+  # rather than at the first `openv run`.
+  local names found=0 n
+  names="$(item_fields "$vault" "$title")" \
+    || die "couldn't read the fields of \"$title\" in \"$vault\" (logged in? try 'openv status --check')"
+  while IFS=$'\t' read -r n _; do
+    [ "$n" != "$field" ] || found=1
+  done <<<"$names"
+  [ "$found" -eq 1 ] || die "\"$title\" has no field \"$field\" (see: openv items --fields \"$vault/$title\")"
+
+  write_profile "$dir" "$file" "$var" "$share_id" "$item_id" "$field" "$vault" "$title" "$existing"
+  if [ "$existing" -eq 1 ]; then echo "updated $file"; else echo "created $file"; fi
+  if [ "$scope" = global ] && [ -n "$project" ] && [ -f "$CONFIG_DIR/$project/$name.env" ]; then
+    echo "note: in $project, the project profile $CONFIG_DIR/$project/$name.env wins over this one"
+  fi
+  print_profile "$name" "$scope" "$file"
+}
+
+# Writes or extends the profile atomically: the content goes to a temp file in
+# the same directory (so the rename can't cross filesystems), made 0600 before
+# anything is written to it, then renamed over the profile. A profile holds
+# refs, but 0600 also keeps private a literal someone pastes in later.
+write_profile() {
+  local dir="$1" file="$2" var="$3" share_id="$4" item_id="$5" field="$6" vault="$7" title="$8" existing="$9"
+  local tmp line
+  (umask 077 && mkdir -p "$dir") || die "couldn't create $dir"
+  tmp="$(mktemp "$dir/.openv.XXXXXX")" || die "couldn't write in $dir"
+  chmod 600 "$tmp"
+  {
+    if [ "$existing" -eq 1 ]; then
+      # --force drops the variable's old assignment and the comment openv wrote
+      # for it. Everything else in the file is kept as written.
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          "$var="* | "export $var="* | "# $var: vault "*) continue ;;
+        esac
+        printf '%s\n' "$line"
+      done <"$file"
+      echo
+    else
+      echo "# openv profile. References use share and item IDs rather than names,"
+      echo "# so renaming a vault or item can't silently break them."
+      echo
+    fi
+    # The names come from whoever shares the vault: no control characters.
+    printf '# %s: vault "%s", item "%s", field "%s"' "$var" "$vault" "$title" "$field" | tr '[:cntrl:]' '?'
+    echo
+    printf '%s=pass://%s/%s/%s\n' "$var" "$share_id" "$item_id" "$field"
+  } >"$tmp" || { rm -f "$tmp"; die "couldn't write $file"; }
+  mv -f "$tmp" "$file" || { rm -f "$tmp"; die "couldn't write $file"; }
+}
+
+# Resolves the profile once, through `pass-cli run`, and prints "<VAR> set" or
+# "<VAR> unset" per variable. The child only tests each value for emptiness, so
+# nothing it prints is a value. `env -u` clears each name first, so a value the
+# caller's shell already exports can't pass for a resolved one.
+profile_check() {
+  [ $# -eq 1 ] || { echo "Usage: openv profile check <name>" >&2; exit 64; }
+  local profile var kind _ names="" unset_args=()
+  profile="$(resolve_profile "$1")"
+  while IFS=$'\t' read -r var kind _; do
+    [ "$kind" != ignored ] || { echo "$var ignored (pass-cli skips \"export \" lines)"; continue; }
+    case "$var" in '' | [0-9]* | *[!A-Za-z0-9_]*) continue ;; esac
+    names="$names $var"
+    unset_args+=(-u "$var")
+  done < <(profile_vars "$profile")
+  [ -n "$names" ] || { echo "no variables in $profile"; return 0; }
+  require_pass_cli
+  # Each name was checked above to be a plain identifier, so eval only ever
+  # sees `[ -n "${NAME:-}" ]`. The sentinel proves the child ran.
+  local out
+  # shellcheck disable=SC2016,SC2086
+  out="$(env "${unset_args[@]}" pass-cli run --env-file "$profile" -- /bin/sh -c '
+    for v; do
+      if eval "[ -n \"\${$v:-}\" ]"; then echo "$v set"; else echo "$v unset"; fi
+    done
+    echo __OPENV_CHECKED' sh $names </dev/null 2>/dev/null)" || true
+  case "$out" in
+    *__OPENV_CHECKED) printf '%s\n' "${out%__OPENV_CHECKED}" | sed '/^$/d' ;;
+    *) die "pass-cli could not resolve $profile (logged in? try 'openv status --check')" ;;
+  esac
+  case "$out" in *" unset"*) return 1 ;; esac
 }
 
 main() {
@@ -499,6 +732,7 @@ main() {
     run) cmd_run "$@" ;;
     export) cmd_export "$@" ;;
     items) cmd_items "$@" ;;
+    profile) cmd_profile "$@" ;;
     version | --version | -V) echo "openv $OPENV_VERSION" ;;
     help | --help | -h) usage ;;
     *)

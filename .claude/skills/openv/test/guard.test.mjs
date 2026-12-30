@@ -154,6 +154,19 @@ test('must-allow: openv run, status, items and unrelated commands', () => {
   ]) assertAllowed(cmd);
 });
 
+// The profile builder (S9) is how an agent session adds a profile, so the
+// guard must let it through, and must still catch a value-printing command
+// chained after it.
+test('must-allow: openv profile add and check; a chained value command is still denied', () => {
+  for (const cmd of [
+    'openv profile add gvs5h --var OPENROUTER_API_KEY --ref "Platform Monorepo/OpenRouter GVS5H/API Key" --global',
+    "openv profile add dev --var STRIPE_KEY --ref 'Dev/Stripe/password' --project --force",
+    '"${CLAUDE_SKILL_DIR}/bin/openv" profile check gvs5h',
+  ]) assertAllowed(cmd);
+  assertDenied('openv profile add dev --var K --ref Dev/S/password --global && pass-cli item view pass://s/i/password', 'pass-cli item view');
+  assertDenied('openv profile check dev; openv export dev', 'openv export');
+});
+
 test('a near miss on a word boundary is allowed', () => {
   for (const cmd of [
     'pass-cli item viewer',
