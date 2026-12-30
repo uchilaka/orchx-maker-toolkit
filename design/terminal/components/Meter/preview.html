@@ -1,0 +1,11 @@
+<!-- @dsCard group="Terminal" height=210 subtitle="Use against time, in ten cells" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Meter</title><style>body{margin:0;padding:16px 20px;background:var(--surface);color:var(--ink)}.g{display:grid;grid-template-columns:max-content max-content 1fr;gap:8px 20px;align-items:baseline}.n{font:400 13px/1.55 var(--font-mono)}.t{font:400 13px/1.6 var(--font-body);color:var(--muted)}</style></head>
+<body><div id="root"></div>
+<script>
+const M = window.Maker, e = React.createElement;
+const rows = [[0, 40, null, 'Nothing used yet'], [7, 7, null, 'On pace, just started'], [19, 60, null, 'Well under pace'], [60, 30, null, 'Going too fast'], [82, 60, 'warn', 'Over the cap'], [100, 80, 'bad', 'Out until the reset']];
+ReactDOM.createRoot(document.getElementById('root')).render(e('div', { className: 'g' }, rows.map(([used, elapsed, tone, note]) => e(React.Fragment, { key: note }, e(M.Meter, { used, elapsed, tone }), e('span', { className: 'n' }, used + '%'), e('span', { className: 't' }, note)))));
+</script></body>
+</html>

@@ -1,0 +1,19 @@
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&family=IBM+Plex+Sans:wght@400&family=Space+Grotesk:wght@700&display=swap");
+html { background: var(--paper); color: var(--ink); font-family: var(--font-body); }
+[data-theme] { color: var(--ink); }
+
+/* Terminal */
+.mk-term { font: 400 13px/1.55 var(--font-mono); color: var(--ink); white-space: pre; }
+.mk-line { min-height: 1.55em; }
+.mk-muted { color: var(--muted); }
+.mk-good { color: var(--good); }
+.mk-warn { color: var(--warn); }
+.mk-bad { color: var(--bad); }
+.mk-link { color: var(--accent); }
+.mk-prompt { color: var(--muted); user-select: none; }
+.mk-sample { margin: 0; box-sizing: border-box; width: fit-content; max-width: 100%; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-card); overflow: hidden; }
+.mk-sample figcaption { font: 400 13px/1.6 var(--font-body); color: var(--muted); background: var(--code-bg); border-bottom: 1px solid var(--rule); padding: 4px 16px; }
+.mk-scroll { overflow-x: auto; }
+.mk-body { padding: 12px 16px; }
+.mk-status { padding: 8px 16px; }
+.mk-body + .mk-status { border-top: 1px solid var(--rule); }

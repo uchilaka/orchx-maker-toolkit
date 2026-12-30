@@ -1,0 +1,18 @@
+<!-- @dsCard group="Terminal" height=400 subtitle="Commands, output and a status line" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>CommandSample</title><style>body{margin:0;padding:16px 20px;background:var(--paper)}.col{display:grid;gap:16px}</style></head>
+<body><div id="root"></div>
+<script>
+const M = window.Maker, e = React.createElement;
+ReactDOM.createRoot(document.getElementById('root')).render(e('div', { className: 'col' },
+  e(M.CommandSample, { title: 'Install, with your own status line', columns: 72, lines: [
+    { prompt: true, text: 'mise run install:claude-global -- --with-hooks browse' },
+    'browse: adding optional hooks',
+    { text: '  statusLine: kept yours (~/.claude/my-line.sh)', tone: 'muted' }] }),
+  e(M.CommandSample, { title: 'A failed command names the value that was wrong', theme: 'dark', columns: 72, lines: [
+    { prompt: true, text: 'spawn-tab.sh --split left' },
+    { text: 'spawn-tab: --split takes right or down', tone: 'bad' }],
+    status: ['Opus 5.6', 'ctx 34%', ['5h ', { meter: { used: 19, elapsed: 60 } }, ' 19% ↻10:00']] })));
+</script></body>
+</html>
