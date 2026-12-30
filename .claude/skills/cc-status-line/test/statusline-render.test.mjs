@@ -68,6 +68,8 @@ test('meter: the tick follows the time, not the usage, and stays inside the mete
   assert.strictEqual(meter({ limits: five(30, 5 * HOUR) }), '╋━━───────');
   assert.strictEqual(meter({ limits: five(30, 2.5 * HOUR) }), '━━━──┃────');
   assert.strictEqual(meter({ limits: five(30, 60) }), '━━━──────┃');
+  // 1 - 0.9 is a hair under 0.1, which used to draw the tick one cell early.
+  assert.strictEqual(meter({ limits: five(0, 4.5 * HOUR) }), '─┃────────');
   assert.strictEqual(meter({ limits: five(30, 5.5 * HOUR) }), '╋━━───────', 'a clock a little behind clamps');
 });
 

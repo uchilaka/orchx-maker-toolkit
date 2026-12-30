@@ -5,7 +5,8 @@
 # Fails closed when gitleaks is missing: a secret scanner that silently skips
 # is worse than none, since it looks like protection. Bypass a false positive
 # per-commit with `git commit --no-verify`, or permanently with a
-# `gitleaks:allow` comment on the offending line.
+# `gitleaks:allow` comment on the offending line. A file that can't hold a
+# comment, such as JSON, gets a narrow entry in .gitleaks.toml instead.
 #
 # TODO(LAR-369): this hook is opt-in and bypassable; add a CI gitleaks job as
 # the enforced backstop.

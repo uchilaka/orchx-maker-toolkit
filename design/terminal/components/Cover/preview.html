@@ -1,0 +1,34 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>OrchX Maker Toolkit</title>
+<style>
+body{margin:0;background:var(--paper);overflow:hidden}
+.cover{position:relative;width:960px;height:288px}
+svg{position:absolute;left:480px;top:0}
+.accent{fill:var(--accent)}.ink{fill:var(--ink)}.bar{fill:var(--code-bg)}.rule{fill:var(--rule)}.muted{fill:var(--muted)}
+.p{fill:var(--paper)}.i{fill:var(--ink)}.a{fill:var(--accent)}
+.name{position:absolute;left:24px;bottom:24px;width:440px}
+h1{margin:0;font:700 64px/.95 var(--font-display);letter-spacing:-.01em;color:var(--ink)}
+p{margin:12px 0 0;font:400 14px/1.6 var(--font-body);color:var(--muted)}
+</style></head>
+<body>
+<div class="cover">
+<!--
+blocks: accent 256x176, ink 224x112, rule 224x176, code-bg 160x112, muted 96x112
+arrangement: flush modular grid, bleeding off the top, right and bottom edges
+pattern: the meter ("a meter shows something its number doesn't"): one heavy rule, one light rule, one tick, per block
+scales: space-4 and space-6 steps; square corners, since terminals have none
+-->
+<svg width="480" height="288" viewBox="0 0 480 288" aria-hidden="true">
+<rect class="accent" x="0" y="0" width="256" height="176"/><rect class="ink" x="256" y="0" width="224" height="112"/>
+<rect class="rule" x="256" y="112" width="224" height="176"/><rect class="bar" x="0" y="176" width="160" height="112"/><rect class="muted" x="160" y="176" width="96" height="112"/>
+<g class="p"><rect x="24" y="82" width="104" height="12"/><rect x="128" y="86" width="104" height="4"/><rect x="164" y="52" width="8" height="72"/></g>
+<g class="p"><rect x="280" y="50" width="128" height="12"/><rect x="408" y="54" width="48" height="4"/><rect x="352" y="32" width="8" height="48"/></g>
+<g class="i"><rect x="280" y="194" width="48" height="12"/><rect x="328" y="198" width="128" height="4"/><rect x="400" y="164" width="8" height="72"/></g>
+<g class="a"><rect x="24" y="226" width="48" height="12"/><rect x="72" y="230" width="64" height="4"/><rect x="92" y="208" width="8" height="48"/></g>
+</svg>
+<div class="name"><h1>OrchX Maker Toolkit</h1><p>A design system for terminals.</p></div>
+</div>
+</body>
+</html>

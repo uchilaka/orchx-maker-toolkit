@@ -125,7 +125,7 @@ printf '%s\036%s\036%s\036%s' "$input" "$rc_json" "$snap" "$run" | jq -Rrs \
         # faster than it runs out. That is the one thing the percentage cannot say. Where the
         # used rule reaches the tick, a cross joins them, or 7% used 7% of the way in looks unused.
         | (if $name == "5h" then 18000 else 604800 end) as $long
-        | ([[(1 - ($w.resets_at - $now) / $long) * 10 | floor, 0] | max, 9] | min) as $tick
+        | ([[($long - ($w.resets_at - $now)) / $long * 10 | floor, 0] | max, 9] | min) as $tick
         | def rules($a; $b): ([([$n, $b] | min) - $a, 0] | max) as $used
             | [["━" * $used // "", $tone], ["─" * ($b - $a - $used) // "", quiet]];
         [["\($name) ", $tone]]

@@ -15,6 +15,7 @@ The **OrchX Maker Toolkit** aims to provide a canonical, open-source distributio
 - `docs/`: **Documentation.** Human-friendly guides and references for each skill.
 - `.claude/skills/`: Claude Code skills scoped to this repo only, independent of the Gemini `.gemini/skills/` catalog above (see `CLAUDE.md`).
 - `.claude-plugin/`: **Claude Code distribution.** A plugin marketplace that publishes the Claude-native skills from `.claude/skills/`.
+- `design/terminal/`: **Terminal design system.** How the tools' output looks and reads: wording, color roles, glyphs, and the reason for each rule.
 - `LICENSE`: The project is licensed under **GPL-3.0**.
 
 ## 🛠 Available Skills

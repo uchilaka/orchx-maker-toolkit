@@ -1,0 +1,15 @@
+<!-- @dsCard group="Terminal" height=200 subtitle="At rest, needs you, stopped, and too narrow" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>StatusLine</title><style>body{margin:0;padding:16px 20px;background:var(--surface)}.col{display:grid;gap:12px;overflow-x:auto}</style></head>
+<body><div id="root"></div>
+<script>
+const M = window.Maker, e = React.createElement;
+const five = ['5h ', { meter: { used: 19, elapsed: 60 } }, ' 19% ↻10:00'], seven = ['7d ', { meter: { used: 41, elapsed: 43 } }, ' 41% ↻Tue'], rc = { text: 'RC on', tone: 'good' };
+ReactDOM.createRoot(document.getElementById('root')).render(e('div', { className: 'col' },
+  e(M.StatusLine, { segments: ['Opus 5.6', five, seven] }),
+  e(M.StatusLine, { segments: [{ text: 'abw 1 needs you, 2 PRs', tone: 'warn' }, 'Opus 5.6', five] }),
+  e(M.StatusLine, { segments: [{ text: 'abw stopped, resume it', tone: 'bad' }, five, rc] }),
+  e(M.StatusLine, { segments: ['abw LAR-412, 2 PRs', '5h 19% ↻10:00'], columns: 40 })));
+</script></body>
+</html>
