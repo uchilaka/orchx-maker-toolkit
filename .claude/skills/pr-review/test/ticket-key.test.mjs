@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +80,18 @@ test('the CLI reads headRefName and body from gh JSON on stdin', () => {
   assert.equal(run(['--reviews-dir', dir], pr('main', 'UTF-8, then LAR-9')), 'LAR-9\n');
   assert.equal(run(['--reviews-dir', dir], pr('main', 'UTF-8 only')), '');
   assert.equal(run([], pr('LAR-686/x', '')), 'LAR-686\n');
+});
+
+test('the CLI runs when started through a symlink, as ~/.claude/skills mounts it', () => {
+  // ~/.claude/skills/pr-review is a symlink into this repo, so the path node is given
+  // differs from the module's resolved path. Both a linked directory and a linked file.
+  const tmp = mkdtempSync(join(tmpdir(), 'ticket-key-'));
+  symlinkSync(dirname(script), join(tmp, 'linked-dir'));
+  symlinkSync(script, join(tmp, 'linked.mjs'));
+  const json = JSON.stringify({ headRefName: 'LAR-686/x', body: '' });
+  for (const path of [join(tmp, 'linked-dir', 'ticket-key.mjs'), join(tmp, 'linked.mjs')]) {
+    assert.equal(execFileSync('node', [path], { input: json, encoding: 'utf8' }), 'LAR-686\n', path);
+  }
 });
 
 test('a hostile branch name in the JSON is only text', () => {
