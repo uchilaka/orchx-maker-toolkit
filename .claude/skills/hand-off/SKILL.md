@@ -40,7 +40,9 @@ harness to use a tool that isn't there.
 - **`to` is `herdr`:** herdr is a terminal workspace manager that runs agents in panes,
   not a harness. It changes how the prompt is delivered (step 5), not what it says: the
   target agent's kind decides `to`.
-  - Run `herdr agent list` (JSON). Only agents started with `herdr agent start` carry a
+  - Run `herdr agent list` (JSON) and drop your own pane before counting: the entry whose
+    `pane_id` equals `$HERDR_PANE_ID` (unset when you aren't running in herdr). If the
+    user named that pane, say so and ask for another. Only agents started with `herdr agent start` carry a
     `name`; the rest are targeted by `pane_id` (such as `w1:p4`) and told apart by
     `terminal_title`. Use the agent the user named. With exactly one agent, name it and
     confirm. With several, list `pane_id` and `terminal_title` and ask which. With
