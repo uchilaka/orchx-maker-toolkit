@@ -9,7 +9,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, exis
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
-import { SKILL_DIR, SERVER, ENSURE, fixtureTree, freePort, startServer, rawGet } from "./helpers.mjs";
+import { SERVER_FILES } from "../registry.mjs";
+import { SKILL_DIR, ENSURE, fixtureTree, freePort, startServer, rawGet } from "./helpers.mjs";
 
 // A suite-level timeout, so a regression fails instead of hanging the run.
 describe("ensure-server.sh", { timeout: 60_000 }, () => {
@@ -35,9 +36,8 @@ describe("ensure-server.sh", { timeout: 60_000 }, () => {
     mkdirSync(skill);
     server = join(skill, "serve-md.mjs");
     ensure = join(skill, "ensure-server.sh");
-    copyFileSync(SERVER, server);
     copyFileSync(ENSURE, ensure);
-    for (const f of ["registry.mjs", "browse-ctl.mjs"]) copyFileSync(join(SKILL_DIR, f), join(skill, f));
+    for (const f of [...SERVER_FILES, "browse-ctl.mjs"]) copyFileSync(join(SKILL_DIR, f), join(skill, f));
 
     home = join(tree.root, "home");
     mkdirSync(join(home, ".claude", "state"), { recursive: true });

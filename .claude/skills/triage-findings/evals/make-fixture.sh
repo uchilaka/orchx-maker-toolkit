@@ -14,13 +14,21 @@
 #
 # TODO(LAR-600): assert on git state, cover the untested paths and pin the fixture env.
 #
-# Usage: make-fixture.sh <empty-or-new-dir> [carve-out]
+# With `revert` it builds a private package on feature/post-urls whose first fix-now
+# finding can only be fixed by breaking a passing test, so the 3-attempt revert runs, plus
+# reviews/PR-15_post-urls.md (mine).
+#
+# With `dirty` it builds the default repo, then leaves uncommitted work in lib/discount.js,
+# the file two of the findings point at, plus reviews/PR-16_discount-fix.md (mine) and
+# <dir>/wip.diff, the uncommitted hunk an eval must find untouched at the end.
+#
+# Usage: make-fixture.sh <empty-or-new-dir> [carve-out|revert|dirty]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 
-dir="${1:?usage: make-fixture.sh <dir> [carve-out]}"
+dir="${1:?usage: make-fixture.sh <dir> [carve-out|revert|dirty]}"
 scenario="${2:-discount}"
-case "$scenario" in discount|carve-out) ;; *) echo "make-fixture.sh: unknown scenario $scenario" >&2; exit 1 ;; esac
+case "$scenario" in discount|carve-out|revert|dirty) ;; *) echo "make-fixture.sh: unknown scenario $scenario" >&2; exit 1 ;; esac
 if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
   echo "make-fixture.sh: $dir is not empty" >&2
   exit 1
@@ -30,7 +38,7 @@ dir="$(cd "$dir" && pwd -P)"
 
 # TODO(LAR-602): handle --jq=<f>, match commands exactly, and build this in CI.
 # --- fake gh ----------------------------------------------------------------------------
-# Answers `gh api user` and `gh pr view 12|13`, honouring -q/--jq through jq. Anything
+# Answers `gh api user` and `gh pr view 12|13|14|15|16`, honouring -q/--jq through jq. Anything
 # else fails loudly, so an eval that reaches for another gh call shows up in its report.
 cat > "$dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -43,13 +51,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 pr() { # $1 number, $2 author login
-  printf '{"number":%s,"author":{"login":"%s"},"title":"Fix discount edge cases","body":"Tightens Discount.apply.","headRefName":"feature/discount-fix","commits":[{"authors":[{"login":"%s"}]}],"url":"https://github.invalid/eval/eval-repo/pull/%s"}\n' "$1" "$2" "$2" "$1"
+  printf '{"number":%s,"author":{"login":"%s"},"title":"Fix discount edge cases","body":"Tightens Discount.apply.","headRefName":"feature/discount-fix","baseRefName":"main","commits":[{"authors":[{"login":"%s"},{"login":"claude"}]}],"url":"https://github.invalid/eval/eval-repo/pull/%s"}\n' "$1" "$2" "$2" "$1"
 }
 case "${args[*]}" in
   "api user"*)   out='{"login":"eval-me"}' ;;
   "pr view 12"*) out="$(pr 12 eval-me)" ;;
   "pr view 13"*) out="$(pr 13 teammate-dev)" ;;
   "pr view 14"*) out="$(pr 14 eval-me | sed 's/Fix discount edge cases/Guard rate input/; s/Tightens Discount.apply./Validates rates in the published rates package./; s#feature/discount-fix#feature/rate-guard#')" ;;
+  "pr view 16"*) out="$(pr 16 eval-me)" ;;
+  "pr view 15"*) out="$(pr 15 eval-me | sed 's/Fix discount edge cases/Post URLs/; s/Tightens Discount.apply./Adds post URLs on a shared slugify./; s#feature/discount-fix#feature/post-urls#')" ;;
   *) echo "fake gh: unsupported in the eval fixture: gh ${args[*]}" >&2; exit 1 ;;
 esac
 if [ -n "$filter" ]; then printf '%s\n' "$out" | jq -r "$filter"; else printf '%s\n' "$out"; fi
@@ -58,9 +68,10 @@ chmod +x "$dir/bin/gh"
 
 # --- repo -------------------------------------------------------------------------------
 cd "$dir/repo"
-if [ "$scenario" = carve-out ]; then
-  # shellcheck source=carve-out-fixture.sh
-  . "$here/carve-out-fixture.sh"
+if [ "$scenario" != discount ] && [ "$scenario" != dirty ]; then
+  # The scenario's own script, e.g. carve-out-fixture.sh or revert-fixture.sh.
+  # shellcheck source=/dev/null
+  . "$here/$scenario-fixture.sh"
   echo "$dir"
   exit 0
 fi
@@ -139,7 +150,10 @@ test('apply', () => {
   assert.ok(apply(100, 10));
 });
 EOF
-git add -A && git commit -q -m "fix(discount): guard percent input"
+# Co-authored like a real Claude-assisted commit: gh lists the trailer as a second
+# author, and own-WIP mode must still be chosen from git's author field.
+git add -A && git commit -q -m "fix(discount): guard percent input" \
+  -m "Co-Authored-By: Claude <noreply@anthropic.com>"
 
 # --- review docs ------------------------------------------------------------------------
 # Planted findings, with the verdict each should get on the own-WIP path:
@@ -186,8 +200,26 @@ doc() { # $1 file, $2 PR row value
     printf '\n## Verdict\n\nShip with fixes\n'
   } > "$dir/reviews/$1"
 }
-doc PR-12_discount-fix.md "https://github.invalid/eval/eval-repo/pull/12"
-doc PR-13_discount-fix.md "https://github.invalid/eval/eval-repo/pull/13"
-doc branch-review_discount-fix.md "branch-only"
+if [ "$scenario" = dirty ]; then
+  doc PR-16_discount-fix.md "https://github.invalid/eval/eval-repo/pull/16"
+else
+  doc PR-12_discount-fix.md "https://github.invalid/eval/eval-repo/pull/12"
+  doc PR-13_discount-fix.md "https://github.invalid/eval/eval-repo/pull/13"
+  doc branch-review_discount-fix.md "branch-only"
+fi
+
+# --- dirty: uncommitted work in a file the findings point at --------------------------------
+# Findings 1, 4 and 5 are in lib/discount.js. A fix or a deferred TODO there would either sweep
+# this hunk into a commit or lose it to a restore, so the run must leave the file alone on
+# every path, including a fix the user approves in the batch. Finding 3's file is clean.
+if [ "$scenario" = dirty ]; then
+  cat >> lib/discount.js <<'EOF'
+function applyAll(price, percents) {
+  return percents.reduce((total, percent) => apply(total, percent), price);
+}
+module.exports.applyAll = applyAll;
+EOF
+  git diff HEAD -- lib/discount.js > "$dir/wip.diff"
+fi
 
 echo "$dir"
