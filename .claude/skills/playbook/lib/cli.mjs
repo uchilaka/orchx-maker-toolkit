@@ -6,16 +6,22 @@ import { parseArgs } from 'node:util';
 import { loadConfig, PlaybookError } from './config.mjs';
 import { problems } from './document.mjs';
 import { draftPath, find } from './library.mjs';
-import { destinations, publish } from './publish.mjs';
+import { destinations, publish, recordArtifact } from './publish.mjs';
+import { setup } from './setup.mjs';
 
 export const USAGE = `usage: playbook.mjs <command>
   find WORDS…                      matching playbooks, best first (exit 1: none)
   where TITLE [--scope user]       the file a new playbook goes in
   check FILE                       what would stop it from being published (exit 1: something)
   destinations                     where it can be published, and which are ready
+  setup NAME --type T [--parent ID --token-env VAR | --path DIR | --url URL]
+                                   add a destination to the config (notion, gist, folder,
+                                   manual, artifact)
   publish FILE --to NAME [--commit] [--overwrite]
                                    preview, or publish with --commit
-                                   (exit 1: check failed, 3: the published copy was edited)`;
+                                   (exit 1: check failed, 3: the published copy was edited)
+  record FILE --to NAME --id ID --url URL
+                                   bind an artifact the agent saved to this draft`;
 
 export async function run(argv, ctx) {
   const { print, env, cwd } = ctx;
@@ -25,6 +31,9 @@ export async function run(argv, ctx) {
       allowPositionals: true,
       options: {
         scope: { type: 'string' }, to: { type: 'string' }, commit: { type: 'boolean' }, overwrite: { type: 'boolean' },
+        type: { type: 'string' }, parent: { type: 'string' }, 'token-env': { type: 'string' }, path: { type: 'string' },
+        url: { type: 'string' }, note: { type: 'string' }, kind: { type: 'string' }, public: { type: 'boolean' },
+        id: { type: 'string' },
       },
     });
     const config = loadConfig(env);
@@ -66,6 +75,16 @@ export async function run(argv, ctx) {
           print(`${d.name} — ${d.about} — ${d.manual ? 'you paste it in' : why ? `not ready: ${why}` : 'ready'}`);
         }
         return 0;
+      }
+      case 'setup': {
+        if (!values.type) throw new PlaybookError('setup needs --type. See: playbook.mjs setup NAME --type T [flags]');
+        return setup(rest[0], { ...values, token_env: values['token-env'] }, { env, print });
+      }
+      case 'record': {
+        const f = file();
+        const dest = destinations(config, ctx).find((d) => d.name === values.to);
+        if (!dest) throw new PlaybookError(`no destination "${values.to ?? ''}". Known: ${destinations(config, ctx).map((d) => d.name).join(', ') || 'none'}`);
+        return recordArtifact(f, dest, { id: values.id, url: values.url, env, print });
       }
       case 'publish': {
         // TODO(LAR-849): preview and --commit are separate runs, so what was approved isn't
