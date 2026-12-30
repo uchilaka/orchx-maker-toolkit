@@ -174,6 +174,7 @@ Show the block first, then ask once, naming the target in full: "Send this to `<
 you're handing off. Only on a yes:
 
 1. Write the block's contents, without the fence, to a file in your scratch directory
+   (without one, a `mktemp` file, never one in the repo)
    with your file-writing tool, never through a heredoc: the prompt holds backticks and
    `$`.
 2. Send it, quoting the substitution so the shell passes the text through unexpanded:
