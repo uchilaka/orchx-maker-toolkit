@@ -583,3 +583,94 @@ test('a bug the skill did not foresee rethrows for the stack, not a usage line',
     TypeError,
   );
 });
+
+// --- destinations: setup, and the artifact destination
+
+const ART = 'destinations:\n  press:\n    type: artifact\n';
+
+test("setup adds a destination and keeps every other line", async () => {
+  configure("# my config\ndestinations:\n  lab:\n    type: folder\n    path: ~/posts\n");
+  const { status, out } = await cli(["setup", "press", "--type", "artifact", "--kind", "doc", "--note", "the artifact home"]);
+  assert.equal(status, 0);
+  const text = fs.readFileSync(path.join(home, ".config/playbook/config.yml"), "utf8");
+  assert.ok(text.startsWith("# my config\n"), "the leading comment survived");
+  assert.ok(/lab:\n    type: folder/.test(text), "the old destination survived");
+  assert.ok(text.includes("  press:\n    type: artifact\n    kind: doc\n    # the artifact home"), text);
+  assert.ok(fs.existsSync(path.join(home, ".config/playbook/config.yml.bak")), "the previous file was backed up");
+  assert.match(out, /not ready until/);
+});
+
+test("setup refuses the shapes that would publish somewhere unintended", async () => {
+  configure(NOTION);
+  assert.match((await cli(["setup", "lab", "--type", "artifact"])).out, /already has a destination/);
+  assert.match((await cli(["setup", "x", "--type", "notion"])).out, /--parent and --token-env/);
+  assert.match((await cli(["setup", "x", "--type", "notion", "--parent", "abc", "--token-env", "NOTION_TOKEN"])).out, /36 characters/);
+  assert.match((await cli(["setup", "x", "--type", "notion", "--parent", "44031362-3069-80a8-ac4b-e68ebf446837", "--token-env", "ntn_live_secret"])).out, /never the token itself/);
+  assert.match((await cli(["setup", "x", "--type", "jira"])).out, /--type is one of/);
+  assert.match((await cli(["setup", "x", "--type", "artifact", "--kind", "poster"])).out, /--kind is one of/);
+  assert.match((await cli(["setup", "Press Portal", "--type", "artifact"])).out, /lowercase letters/);
+  assert.equal((await cli(["setup", "x", "--type", "artifact"])).status, 0);
+});
+
+test("setup writes nothing when the merged config would not parse", async () => {
+  write(path.join(home, ".config/playbook/config.yml"), "destinations: [oops]\n");
+  const before = fs.readFileSync(path.join(home, ".config/playbook/config.yml"), "utf8");
+  const { status, out } = await cli(["setup", "press", "--type", "artifact"]);
+  assert.equal(status, 2);
+  assert.match(out, /config.yml/); // loadConfig refuses it before setup ever runs
+  assert.equal(fs.readFileSync(path.join(home, ".config/playbook/config.yml"), "utf8"), before);
+});
+
+test("config validates an artifact destination", async () => {
+  configure("destinations:\n  press:\n    type: artifact\n    kind: poster\n");
+  assert.match((await cli(["destinations"])).out, /kind must be one of/);
+  configure("destinations:\n  press:\n    type: artifact\n    dir: 2026\n");
+  assert.match((await cli(["destinations"])).out, /dir must be a path/);
+});
+
+test("an artifact publish prepares the page and records nothing", async () => {
+  configure(ART);
+  const { status, out } = await publish(good("Restart the shop", DIAGRAM), "press", "--commit");
+  assert.equal(status, 0);
+  const page = path.join(root, "restart-the-shop.html");
+  assert.ok(fs.existsSync(page), "the page was written beside the draft");
+  const html = fs.readFileSync(page, "utf8");
+  assert.ok(html.includes("cdnjs.cloudflare.com/ajax/libs/marked") && html.includes("mermaid"), "both renderers load from allowlisted CDNs");
+  assert.ok(html.includes("flowchart LR"), "the diagram source rides along");
+  assert.equal((html.match(/<textarea/g) ?? []).length, 1, "exactly one textarea, so the source cannot break out");
+  assert.match(out, /artifacts save \{[^}]*restart-the-shop/);
+  assert.equal(fs.existsSync(path.join(home, ".claude/state/playbook/published.json")), false, "nothing recorded until the save is real");
+});
+
+test("the prepared page escapes markup that would end the textarea early", async () => {
+  configure(ART);
+  const bad = good("Escapes", "\n</textarea><img src=x onerror=alert(1)>\n");
+  const { status } = await publish(bad, "press", "--commit");
+  assert.equal(status, 0);
+  const html = fs.readFileSync(path.join(root, "escapes.html"), "utf8");
+  assert.ok(!html.includes("</textarea><img"), "the raw closing tag never appears");
+  assert.ok(html.includes("&lt;/textarea&gt;"), "it arrives escaped inside the textarea");
+  assert.equal((html.match(/<textarea/g) ?? []).length, 1);
+});
+
+test("record binds the saved page, and the next publish versions it", async () => {
+  configure(ART);
+  const f = write(path.join(root, "restart.md"), good());
+  assert.equal((await cli(["publish", f, "--to", "press", "--commit"])).status, 0);
+  const { status } = await cli(["record", f, "--to", "press", "--id", "art-9", "--url", "https://art.test/art-9"]);
+  assert.equal(status, 0);
+  const again = await cli(["publish", f, "--to", "press", "--commit"]);
+  // Artifacts cannot be read back, so the edited-since gate cannot run: the output
+  // has to say so, and point the save at the recorded id instead of a second page.
+  assert.match(again.out, /artifact_id: "art-9"/);
+  assert.match(again.out, /cannot be read back/);
+});
+
+test("record refuses a destination this script writes itself, and an incomplete pair", async () => {
+  configure("destinations:\n  blog:\n    type: folder\n    path: ~/blog/posts\n");
+  const f = write(path.join(root, "restart.md"), good());
+  assert.equal((await cli(["publish", f, "--to", "blog", "--commit"])).status, 0);
+  assert.match((await cli(["record", f, "--to", "blog", "--id", "x", "--url", "u"])).out, /written by this script itself/);
+  configure(ART);
+  assert.match((await cli(["record", f, "--to", "press", "--id", "x"])).out, /needs --id and --url/);
+});
