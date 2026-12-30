@@ -157,6 +157,15 @@ the first line, and go on to step 5 after the block.
 ### 5. Deliver to a herdr agent (herdr destination only)
 
 Sending is the one step that acts: the agent will start working on what it receives.
+Read `agent_status` from `herdr agent get <agent>` before asking, and again right after
+the yes. Send only on `idle` or `done`:
+
+- `working`: it's mid-task, so the text would land in that work and the wait below would
+  match the turn already running. Offer to wait (`herdr agent wait <agent>`) or to pick
+  another agent.
+- `blocked` or `unknown`: don't send. Tell the user, who can look at the pane.
+- If the agent, its `cwd` or its status changed since you asked, ask again.
+
 Show the block first, then ask once, naming the target in full: "Send this to `<agent>`
 (`<kind>`, `<status>`, "<title>", in `<cwd>`)?" Say so if its `cwd` is outside the repo
 you're handing off. Only on a yes:
