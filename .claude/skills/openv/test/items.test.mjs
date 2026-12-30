@@ -76,10 +76,11 @@ const HOSTILE_ITEM = { item: { content: { content: { Custom: { sections: [{ sect
 // `garbage` (a bare JSON string holding the canary, so the jq filter errors on
 // it), and `shape` (an item whose Login is a string, which jq's error message
 // quotes). Successes: `eat` (reads all of stdin first), `hostile` (a listing
-// whose title carries control characters) and `slashed` (a listing with a
-// backslash in one title, and one title missing).
+// whose title carries control characters), `slashed` (a listing with a
+// backslash in one title, and one title missing) and `wait` (the second vault
+// answers only once the file READER_GONE names exists).
 const STUB = `#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 args = sys.argv[1:]
 with open(os.environ['PASS_CALLS'], 'a') as f:
   f.write(json.dumps(args) + '\\n')
@@ -90,6 +91,9 @@ if mode == 'garbage':
   print(json.dumps('${CANARY}-garbage')); sys.exit(0)
 if mode == 'eat':
   sys.stdin.read()
+if mode == 'wait' and args[2] == 'Personal':
+  end = time.time() + 10
+  while not os.path.exists(os.environ['READER_GONE']) and time.time() < end: time.sleep(0.02)
 if mode == 'shape':
   print(json.dumps({'items': '${CANARY}-shape', 'item': {'content': {'content': {'Login': '${CANARY}-shape'}}}})); sys.exit(0)
 if args[:2] == ['item', 'list']:
@@ -112,12 +116,14 @@ function sandbox(t, { vaults = 'Work\nPersonal\n' } = {}) {
   writeFileSync(path.join(bin, 'pass-cli'), STUB);
   chmodSync(path.join(bin, 'pass-cli'), 0o755);
   if (vaults !== null) writeFileSync(path.join(config, 'vaults'), vaults);
-  const run = (args, env = {}) => spawnSync('bash', [SCRIPT, 'items', ...args], {
+  const bash = (args, env) => spawnSync('bash', args, {
     cwd: root, encoding: 'utf8',
     env: { HOME: root, PATH: `${bin}:/usr/bin:/bin:/opt/homebrew/bin`, OPENV_CONFIG_DIR: config, PASS_CALLS: calls, ...env },
   });
+  const run = (args, env = {}) => bash([SCRIPT, 'items', ...args], env);
+  const sh = (script, env = {}) => bash(['-c', script], { SCRIPT, ...env });
   const passCalls = () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-  return { root, config, run, passCalls };
+  return { root, config, run, sh, passCalls };
 }
 
 // Calls are compared as argv arrays, so a name split into two arguments by a
@@ -304,4 +310,13 @@ test('items prints a backslash in a name as stored, and a missing title as an em
   const list = s.run(['--vault', 'Work'], { PASS_MODE: 'slashed' });
   assert.strictEqual(list.stdout, 'Work\tlogin\tCORP\\svc\tpass://s/i8\nWork\tlogin\t\tpass://s/i7\n');
   assert.strictEqual(s.run(['--fields', 'Work/Slashed']).stdout, 'CORP\\svc\tText\n');
+});
+
+test("items doesn't report a pass-cli failure when its reader stops early, as in `items | head -1`", (t) => {
+  const s = sandbox(t);
+  // The marker holds back the second vault until the pipe has closed.
+  const r = s.sh('bash "$SCRIPT" items | { head -1; exec 0<&-; touch "$READER_GONE"; }', { PASS_MODE: 'wait', READER_GONE: path.join(s.root, 'gone') });
+  assert.strictEqual(r.stdout, 'Work\tlogin\tStripe\tpass://s/i1\n');
+  assert.doesNotMatch(r.stderr, /couldn't/);
+  assert.deepStrictEqual(s.passCalls(), [listCall('Work'), listCall('Personal')]);
 });
